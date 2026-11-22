@@ -3,7 +3,7 @@ import { SceneGfx, ViewerRenderInput } from "../viewer";
 import { GfxDevice } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { buildSpyroLevel, buildSpyroSkybox, SpyroSkybox, SpyroLevel, parseSpyroLevelData, parseSpyroLevelData2, SpyroLevelData } from "./bin";
-import { parseSpyroMobyInstances, parseSpyroMobyModels, parseSpyroSharedMobyModels, SpyroMobyInstance, SpyroMobyModel } from "./bin_moby";
+import { parseSpyroMetalTexture, parseSpyroMobyInstances, parseSpyroMobyModels, parseSpyroSharedMobyModels, SpyroMobyInstance, SpyroMobyModel } from "./bin_moby";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { SpyroLevelRenderer, SpyroSkyboxRenderer } from "./render";
 import { SpyroMobyRenderer } from "./render_moby";
@@ -14,7 +14,7 @@ import { Checkbox, COOL_BLUE_COLOR, Panel, RENDER_HACKS_ICON } from "../ui";
 import { FakeTextureHolder, TextureHolder } from "../TextureHolder";
 import { CameraController } from "../Camera";
 import { Color, colorNewFromRGBA } from "../Color";
-import { buildSpyroRawTextures } from "./texture";
+import { buildSpyroRawTextures, SpyroTextureData } from "./texture";
 
 /*
 TODO
@@ -31,8 +31,8 @@ Spyro 3
     Figure out how some sublevels' textures have their COR versions loaded into VRAM
         Apparently COR textures that only appear in sublevels (as opposed to both itself and the parent level)
         won't have their data loaded into VRAM until you actually go into the sublevel itself. The tile headers
-        are correctly parsed, so it's not an issue with parsing or other texture logic. For now, the workaround
-        is to just use only their lower-resolution versions. I can only assume that somewhere in either of the
+        are correctly parsed, so it's not an issue with parsing or other texture logic (the VRAM it's pointing to is garbage).
+        For now, the workaround is to just use only their lower-resolution versions. I can only assume that somewhere in either of the
         sublevel's sub-subfiles, there's additional VRAM data. It's loaded in the lower left section of the right half
         when viewing the VRAM in an emulator (enter/leave the manta ray sublevel in desert ruins for an obvious example with
         the water surface texture). The level files aren't big enough to have multiple copies of the entire image VRAM,
@@ -40,13 +40,13 @@ Spyro 3
 
 Nice to have
 
+Runtime color changes to mobys. Would need to approximate them, at best. Examples are the gem chests and flight level arches in S1
 Remove hardcoded tile scrolling and read from level data (tile indices and speed)
-    Scrolling may be per-part rather than per-texture, since it's possible for two parts to be scrolling/not scrolling and share a texture
+    Scrolling may be per-part rather than per-texture, since it's possible, but rare, for two parts to be scrolling/not scrolling and share a texture
 Animated textures such as the supercharge panels
-Look into removing the hardcoded water animation and read from level data (if it's even there, it might not be)
-Misc level effects, such as vertex color "shimmering" under water sections in S2/S3 and lava movement
+Look into removing the hardcoded water animation and read from level data (if it's even there, it might be runtime instead)
+Misc level effects, such as vertex color "shimmering" under water sections in S2/S3 (also in Dark Hollow in S1) and lava movement
 Optional weather effects, such as the snow falling in S3 Super Bonus Round
-Explore a solution for back-face culling (winding order is not consistent)
 Have an option to visualize the collision data
 Have an option to simulate the game's LOD system
     It is per-polgyon, not per-part. Simply checking the distance to the camera from a part and toggling
@@ -73,9 +73,10 @@ class Renderer implements SceneGfx {
     private mobyRenderer: SpyroMobyRenderer;
     private clearColor: Color;
 
-    constructor(device: GfxDevice, level: SpyroLevel, skybox: SpyroSkybox, mobyInstances: SpyroMobyInstance[], mobyModels: Map<number, SpyroMobyModel>, sharedMobyModels: Map<number, SpyroMobyModel>) {
+    constructor(device: GfxDevice, level: SpyroLevel, skybox: SpyroSkybox, mobyInstances: SpyroMobyInstance[], mobyModels: Map<number, SpyroMobyModel>,
+                sharedMobyModels: Map<number, SpyroMobyModel>, metalTexture: SpyroTextureData | null) {
         this.renderHelper = new GfxRenderHelper(device);
-        this.mobyRenderer = new SpyroMobyRenderer(this.renderHelper.renderCache, mobyInstances, mobyModels, sharedMobyModels);
+        this.mobyRenderer = new SpyroMobyRenderer(this.renderHelper.renderCache, mobyInstances, mobyModels, sharedMobyModels, metalTexture);
         this.levelRenderer = new SpyroLevelRenderer(this.renderHelper.renderCache, level, mobyInstances, (instance) => this.mobyRenderer.hasModel(instance));
         this.skyboxRenderer = new SpyroSkyboxRenderer(this.renderHelper.renderCache, skybox);
         const [r, g, b] = skybox.backgroundColor;
@@ -196,14 +197,16 @@ class SpyroLevelDesc implements SceneDesc {
         const skybox = buildSpyroSkybox(levelData.sky.createDataView(), this.gameNumber);
         let mobyModels = new Map<number, SpyroMobyModel>();
         let sharedMobyModels = new Map<number, SpyroMobyModel>();
+        let metalTexture: SpyroTextureData | null = null;
         if (this.gameNumber === 1 && mobyInstances.length > 0) {
             mobyModels = parseSpyroMobyModels(levelFile, levelData.vram);
+            metalTexture = parseSpyroMetalTexture(levelFile, levelData.vram);
             const shared = await context.dataShare.ensureObject(`Spyro${this.gameNumber}/SharedMobyModels`, async () => {
                 return new SharedMobyModels(parseSpyroSharedMobyModels(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)));
             });
             sharedMobyModels = shared.models;
         }
-        return new Renderer(device, level, skybox, mobyInstances, mobyModels, sharedMobyModels);
+        return new Renderer(device, level, skybox, mobyInstances, mobyModels, sharedMobyModels, metalTexture);
     }
 }
 

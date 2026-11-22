@@ -28,7 +28,11 @@ export const enum SpyroShaderFlags {
     DISCARD_NON_STP = 1 << 5, // also discard non-STP texels (blended part of semi-transparent)
     BLENDED = 1 << 6,
     MOBY = 1 << 7,
-    SPRITE = 1 << 8
+    SPRITE = 1 << 8,
+    SPECULAR = 1 << 9,
+    METAL = 1 << 10,
+    METAL_POLAR = 1 << 11,
+    SPECULAR_BACK = 1 << 12
 }
 
 export const SPYRO_MOBY_POS_SCALE = 1.0 / 16.0;
@@ -60,7 +64,22 @@ const SHADER_DEFINES: [SpyroShaderFlags, string][] = [
     [SpyroShaderFlags.DISCARD_NON_STP, "DISCARD_NON_STP"],
     [SpyroShaderFlags.BLENDED, "BLENDED"],
     [SpyroShaderFlags.MOBY, "MOBY"],
-    [SpyroShaderFlags.SPRITE, "SPRITE"]
+    [SpyroShaderFlags.SPRITE, "SPRITE"],
+    [SpyroShaderFlags.SPECULAR, "SPECULAR"],
+    [SpyroShaderFlags.METAL, "METAL"],
+    [SpyroShaderFlags.METAL_POLAR, "METAL_POLAR"],
+    [SpyroShaderFlags.SPECULAR_BACK, "SPECULAR_BACK"]
+];
+const METAL_ASIN = [
+    4, 6, 8, 10, 11, 12, 13, 14, 15, 16, 17, 17, 18, 19, 20, 20, 21, 22, 22, 23, 23, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29,
+    30, 30, 31, 31, 32, 32, 32, 33, 33, 34, 34, 35, 35, 35, 36, 36, 37, 37, 38, 38, 38, 39, 39, 39, 40, 40, 41, 41, 41, 42, 42, 42,
+    43, 43, 44, 44, 44, 45, 45, 45, 46, 46, 46, 47, 47, 47, 48, 48, 49, 49, 49, 50, 50, 50, 51, 51, 51, 52, 52, 52, 53, 53, 53, 54,
+    54, 54, 55, 55, 55, 56, 56, 56, 56, 57, 57, 57, 58, 58, 58, 59, 59, 59, 60, 60, 60, 61, 61, 61, 62, 62, 62, 63, 63, 63, 64, 64,
+    64, 64, 65, 65, 65, 66, 66, 66, 67, 67, 67, 68, 68, 68, 69, 69, 69, 70, 70, 70, 71, 71, 71, 72, 72, 72, 72, 73, 73, 73, 74, 74,
+    74, 75, 75, 75, 76, 76, 76, 77, 77, 77, 78, 78, 78, 79, 79, 79, 80, 80, 81, 81, 81, 82, 82, 82, 83, 83, 83, 84, 84, 84, 85, 85,
+    86, 86, 86, 87, 87, 87, 88, 88, 89, 89, 89, 90, 90, 90, 91, 91, 92, 92, 93, 93, 93, 94, 94, 95, 95, 96, 96, 96, 97, 97, 98, 98,
+    99, 99, 100, 100, 101, 101, 102, 102, 103, 103, 104, 105, 105, 106, 106, 107, 108, 108, 109, 110, 111, 111, 112, 113, 114, 115,
+    116, 117, 118, 120, 122, 124
 ];
 const BINDING_LAYOUTS: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 1, numSamplers: 1 }];
 const MEGA_STATE_SKYBOX: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false };
@@ -107,7 +126,11 @@ layout(std140) uniform ub_DrawParams {
     Mat4x4 u_Model;
     vec4 u_SpriteRight;
     vec4 u_SpriteUp;
+    vec4 u_ShinyColor;
+    vec4 u_ShinyLight;
+    vec4 u_CameraPos;
     float u_Blend;
+    float u_MetalPhase;
 };
 #endif
 
@@ -116,6 +139,13 @@ uniform sampler2D u_Texture;
 varying vec3 v_Color;
 #ifdef TEXTURED
 varying vec2 v_UV;
+#endif
+#ifdef SPECULAR
+varying vec3 v_WorldPos;
+#endif
+#ifdef METAL
+varying vec2 v_MetalUV;
+varying float v_MetalU2;
 #endif
 
 #ifdef VERT
@@ -130,6 +160,9 @@ layout(location = 3) in vec3 a_PositionNext;
 #ifdef SPRITE
 layout(location = 4) in ivec2 a_SpriteOffset;
 #endif
+#ifdef METAL
+const float METAL_ASIN[256] = float[256](${METAL_ASIN.map((v) => v.toFixed(1)).join(", ")});
+#endif
 
 void main() {
     v_Color = a_Color.rgb;
@@ -139,7 +172,25 @@ void main() {
 
     vec3 pos = a_Position;
 #ifdef MOBY
-    pos = (UnpackMatrix(u_Model) * vec4(mix(a_Position, a_PositionNext, u_Blend), 1.0)).xyz;
+    vec3 modelPos = mix(a_Position, a_PositionNext, u_Blend);
+    pos = (UnpackMatrix(u_Model) * vec4(modelPos, 1.0)).xyz;
+#endif
+#ifdef SPECULAR
+    v_WorldPos = pos;
+#endif
+#ifdef METAL
+    vec3 offset = mat3(UnpackMatrix(u_Model)) * modelPos;
+    vec3 dir = vec3(offset.x, -offset.z, offset.y);
+    float elevation = clamp(floor(128.0 - 128.0 * dir.z / max(length(dir), 0.0001)), 0.0, 255.0);
+    float tilt = METAL_ASIN[int(elevation)];
+    float turn = (u_MetalPhase + atan(dir.y, dir.x) * 128.0 / 3.14159265) / 256.0;
+    #ifdef METAL_POLAR
+        float angle = fract(turn) * 6.2831853;
+        v_MetalUV = (64.0 + min(tilt, 63.0) * vec2(cos(angle), sin(angle))) / 128.0;
+    #else
+        v_MetalUV = vec2(fract(turn), tilt / 128.0);
+        v_MetalU2 = fract(turn + 0.5) - 0.5;
+    #endif
 #endif
 #ifdef SPRITE
     pos += u_SpriteRight.xyz * float(a_SpriteOffset.x) + u_SpriteUp.xyz * float(a_SpriteOffset.y);
@@ -157,8 +208,29 @@ void main() {
 
 #ifdef FRAG
 void main() {
+#ifdef SPECULAR
+    vec3 normal = normalize(cross(dFdx(v_WorldPos), dFdy(v_WorldPos)));
+    if (dot(normal, u_CameraPos.xyz - v_WorldPos) < 0.0) {
+        normal = -normal;
+    }
+    #ifdef SPECULAR_BACK
+        normal = -normal;
+    #endif
+    vec3 color = clamp(u_ShinyColor.rgb + u_ShinyColor.w * dot(u_ShinyLight.xyz, normal), 0.0, 1.0);
+#else
+    vec3 color = v_Color;
+#endif
 #ifdef TEXTURED
-    vec2 uv = v_UV;
+    #ifdef METAL
+        vec2 uv = v_MetalUV;
+        #ifndef METAL_POLAR
+            if (fwidth(v_MetalU2) < fwidth(uv.x)) {
+                uv.x = v_MetalU2;
+            }
+        #endif
+    #else
+        vec2 uv = v_UV;
+    #endif
     #ifdef SCROLL
         uv.y = fract(uv.y - u_Time * 0.45);
     #endif
@@ -184,9 +256,9 @@ void main() {
     #else
         float alpha = 1.0;
     #endif
-    gl_FragColor = vec4(min(texColor.rgb * v_Color * 2.0, vec3(1.0)), alpha);
+    gl_FragColor = vec4(min(texColor.rgb * color * 2.0, vec3(1.0)), alpha);
 #else
-    gl_FragColor = vec4(v_Color, 1.0);
+    gl_FragColor = vec4(color, 1.0);
 #endif
 }
 #endif

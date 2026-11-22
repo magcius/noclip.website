@@ -1,18 +1,18 @@
-import { mat4, vec3 } from "gl-matrix";
+import { mat4, vec3, vec4 } from "gl-matrix";
 import { Camera, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
 import { AABB } from "../Geometry";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
-import { fillMatrix4x4, fillVec3v } from "../gfx/helpers/UniformBufferHelpers";
-import { GfxBindingLayoutDescriptor, GfxBuffer, GfxBufferFrequencyHint, GfxBufferUsage, GfxCullMode, GfxDevice, GfxFormat, GfxFrontFaceMode, GfxIndexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxVertexBufferFrequency } from "../gfx/platform/GfxPlatform";
+import { fillMatrix4x4, fillVec3v, fillVec4v } from "../gfx/helpers/UniformBufferHelpers";
+import { GfxBindingLayoutDescriptor, GfxBuffer, GfxBufferFrequencyHint, GfxBufferUsage, GfxCullMode, GfxDevice, GfxFormat, GfxFrontFaceMode, GfxIndexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxVertexBufferFrequency, GfxWrapMode } from "../gfx/platform/GfxPlatform";
 import { GfxInputLayout, GfxProgram } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { GfxRenderInst, GfxRenderInstManager, setSortKeyDepth } from "../gfx/render/GfxRenderInstManager";
-import { getMatrixAxisX, getMatrixAxisY } from "../MathHelpers";
+import { getMatrixAxisX, getMatrixAxisY, getMatrixTranslation, transformVec3Mat4w0 } from "../MathHelpers";
 import { ViewerRenderInput } from "../viewer";
 import { SpyroMobyAnimation, SPYRO_MOBY_ATTR_STRIDE, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel } from "./bin_moby";
 import { fillSpyroSceneParams, getSpyroPosInNCSpace, getSpyroShaderFlags, getSpyroSortKey, SPYRO_MEGA_STATE_BLEND, SPYRO_MOBY_POS_SCALE, SpyroShader, SpyroShaderFlags, SPYRO_SORT_MAX_DEPTH, SPYRO_SAMPLER } from "./render";
-import { SpyroBlendMode, SpyroTexture } from "./texture";
+import { SpyroBlendMode, SpyroTexture, SpyroTextureData } from "./texture";
 
 // Credit to https://github.com/TheMobyCollective/spyro-1 for most of the moby logic
 
@@ -26,9 +26,19 @@ interface DrawPass {
     blended: boolean;
 }
 
+const enum ShinyMode {
+    NONE = -1,
+    SPECULAR = 0,
+    METAL = 1,
+    METAL_POLAR = 2
+}
+
 interface MobyDraw {
     model: MobyModelRenderer;
-    anim: SpyroMobyAnimation;
+    shinyMode: ShinyMode;
+    shinyColor: vec4;
+    metalPhase: number;
+    animation: SpyroMobyAnimation;
     startFrame: number;
     modelMatrix: mat4;
     position: vec3;
@@ -44,6 +54,10 @@ const POSITION_STRIDE = 12;
 const SPRITE_ASPECT = 512 / 320;
 const SCRATCH_RIGHT = vec3.create();
 const SCRATCH_UP = vec3.create();
+const SCRATCH_CAMERA = vec3.create();
+const SCRATCH_DIR = vec3.create();
+const SPECULAR_LIGHT = vec3.fromValues(-2517 / 4096, 2848 / 4096, 2458 / 4096);
+const METAL_SAMPLER = { ...SPYRO_SAMPLER, wrapS: GfxWrapMode.Repeat };
 const TICKS_PER_SECOND = 30;
 const FRAME_PROGRESS = 64;
 
@@ -124,38 +138,78 @@ function getMeshBounds(mesh: SpyroMobyMesh): AABB {
     return bounds;
 }
 
+function getShinyMode(instance: SpyroMobyInstance, hasMetal: boolean): ShinyMode {
+    if (!instance.shiny || instance.specMetalType > ShinyMode.METAL_POLAR) {
+        return ShinyMode.NONE;
+    }
+    if (instance.specMetalType !== ShinyMode.SPECULAR && !hasMetal) {
+        return ShinyMode.NONE;
+    }
+    return instance.specMetalType;
+}
+
+function getSpecularColor(w: number): vec4 {
+    return vec4.fromValues(((w >> 10) & 0xFF) / 255, ((w >> 4) & 0xFF) / 255, ((w << 2) & 0xFC) / 255, 4 * ((w >> 18) & 63) / 255);
+}
+
+function getMetalPhase(draw: MobyDraw, cameraPos: vec3, depth: number): number {
+    vec3.sub(SCRATCH_DIR, draw.position, cameraPos);
+    const yaw = Math.atan2(-SCRATCH_DIR[2], SCRATCH_DIR[0]) / (Math.PI * 2) * 512;
+    const phase = Math.abs(depth) / SPYRO_MOBY_POS_SCALE / 64 + draw.metalPhase + yaw;
+    return ((phase % 256) + 256) % 256;
+}
+
 class MobyModelRenderer {
     public texture: SpyroTexture | null = null;
     public bounds: AABB[];
     private samplerBindings: GfxSamplerBinding[] | null = null;
     private meshes: (MobyMeshBuffers | null)[];
-    private passes: DrawPass[][][];
+    private passes = new Map<ShinyMode, DrawPass[][][]>();
 
-    constructor(cache: GfxRenderCache, model: SpyroMobyModel, private getProgram: (flags: SpyroShaderFlags) => GfxProgram) {
+    constructor(cache: GfxRenderCache, private model: SpyroMobyModel, private getProgram: (flags: SpyroShaderFlags) => GfxProgram, private metalSamplerBindings: GfxSamplerBinding[] | null) {
         if (model.texture !== null) {
             this.texture = new SpyroTexture(cache.device, model.texture, `moby_${model.classId}`, false);
             this.samplerBindings = [{ gfxTexture: this.texture.gfxTexture, gfxSampler: cache.createSampler(SPYRO_SAMPLER) }];
         }
         this.meshes = model.meshes.map((mesh) => mesh.indices.length > 0 ? new MobyMeshBuffers(cache, mesh) : null);
         this.bounds = model.meshes.map((mesh) => getMeshBounds(mesh));
-        this.passes = model.meshes.map((mesh) => mesh.variants.map((variant) => variant.groups.flatMap((group) => this.buildPasses(group))));
     }
 
-    private buildPasses(group: SpyroMobyDrawGroup): DrawPass[] {
+    private getPasses(mode: ShinyMode): DrawPass[][][] {
+        let passes = this.passes.get(mode);
+        if (passes === undefined) {
+            passes = this.model.meshes.map((mesh) => mesh.variants.map((variant) => variant.groups.flatMap((group) => this.buildPasses(group, mode))));
+            this.passes.set(mode, passes);
+        }
+        return passes;
+    }
+
+    private buildPasses(group: SpyroMobyDrawGroup, mode: ShinyMode): DrawPass[] {
+        if (!group.shiny || mode === ShinyMode.NONE) {
+            return this.buildTexturedPasses(group, SpyroShaderFlags.NONE);
+        }
+        if (mode === ShinyMode.SPECULAR) {
+            return this.buildTexturedPasses(group, SpyroShaderFlags.SPECULAR | (group.back ? SpyroShaderFlags.SPECULAR_BACK : SpyroShaderFlags.NONE));
+        }
+        const flags = SpyroShaderFlags.TEXTURED | SpyroShaderFlags.METAL | (mode === ShinyMode.METAL_POLAR ? SpyroShaderFlags.METAL_POLAR : SpyroShaderFlags.NONE);
+        return [this.makePass(flags, this.metalSamplerBindings, group, MEGA_STATE_OPAQUE)];
+    }
+
+    private buildTexturedPasses(group: SpyroMobyDrawGroup, shinyFlags: SpyroShaderFlags): DrawPass[] {
         const texture = this.texture;
         const samplers = this.samplerBindings;
         const megaState = group.sprite ? MEGA_STATE_SPRITE : MEGA_STATE_OPAQUE;
         const megaStateBlend = group.sprite ? MEGA_STATE_SPRITE_BLEND : MEGA_STATE_BLEND;
         if (!group.textured || texture === null) {
-            return [this.makePass(SpyroShaderFlags.NONE, null, group, megaState)];
+            return [this.makePass(shinyFlags, null, group, megaState)];
         }
         const isOpaque = group.blendMode === SpyroBlendMode.OPAQUE;
         const passes: DrawPass[] = [];
         if (isOpaque || texture.hasOpaqueTexels) {
-            passes.push(this.makePass(getSpyroShaderFlags(texture, group.blendMode, false, false), samplers, group, megaState));
+            passes.push(this.makePass(shinyFlags | getSpyroShaderFlags(texture, group.blendMode, false, false), samplers, group, megaState));
         }
         if (!isOpaque && texture.hasStpTexels) {
-            passes.push(this.makePass(getSpyroShaderFlags(texture, group.blendMode, true, false), samplers, group, megaStateBlend[group.blendMode]));
+            passes.push(this.makePass(shinyFlags | getSpyroShaderFlags(texture, group.blendMode, true, false), samplers, group, megaStateBlend[group.blendMode]));
         }
         return passes;
     }
@@ -176,8 +230,8 @@ class MobyModelRenderer {
         };
     }
 
-    public prepareToRender(renderInstManager: GfxRenderInstManager, camera: Camera, draw: MobyDraw, ticks: number): void {
-        const anim = draw.anim;
+    public prepareToRender(renderInstManager: GfxRenderInstManager, camera: Camera, draw: MobyDraw, ticks: number, light: vec3): void {
+        const anim = draw.animation;
         const buffers = this.meshes[anim.meshIndex];
         if (buffers === null) {
             return;
@@ -189,7 +243,7 @@ class MobyModelRenderer {
         const next = anim.frames[(frameIndex + 1) % anim.frames.length];
 
         const template = renderInstManager.pushTemplate();
-        let offs = template.allocateUniformBuffer(SpyroShader.ub_DrawParams, 28);
+        let offs = template.allocateUniformBuffer(SpyroShader.ub_DrawParams, 38);
         const d = template.mapUniformBufferF32(SpyroShader.ub_DrawParams);
         // u_Model (16)
         offs += fillMatrix4x4(d, offs, draw.modelMatrix);
@@ -199,12 +253,21 @@ class MobyModelRenderer {
         // u_SpriteUp (4)
         getMatrixAxisY(SCRATCH_UP, camera.worldMatrix);
         offs += fillVec3v(d, offs, vec3.scale(SCRATCH_UP, SCRATCH_UP, anim.scale * SPRITE_ASPECT));
+        // u_ShinyColor (4)
+        offs += fillVec4v(d, offs, draw.shinyColor);
+        // u_ShinyLight (4)
+        offs += fillVec3v(d, offs, light);
+        // u_CameraPos (4)
+        getMatrixTranslation(SCRATCH_CAMERA, camera.worldMatrix);
+        offs += fillVec3v(d, offs, SCRATCH_CAMERA);
         // u_Blend (1)
         d[offs++] = (progress % FRAME_PROGRESS) / FRAME_PROGRESS;
+        const depth = computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, draw.position);
+        // u_MetalPhase (1)
+        d[offs++] = draw.shinyMode === ShinyMode.METAL || draw.shinyMode === ShinyMode.METAL_POLAR ? getMetalPhase(draw, SCRATCH_CAMERA, depth) : 0;
         buffers.setOnRenderInst(template, frame, next);
 
-        const depth = computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, draw.position);
-        for (const pass of this.passes[anim.meshIndex][frame.attributeIndex]) {
+        for (const pass of this.getPasses(draw.shinyMode)[anim.meshIndex][frame.attributeIndex]) {
             const renderInst = renderInstManager.newRenderInst();
             renderInst.setGfxProgram(pass.program);
             renderInst.setMegaStateFlags(pass.megaState);
@@ -235,8 +298,16 @@ export class SpyroMobyRenderer {
     private programs = new Map<SpyroShaderFlags, GfxProgram>();
     private draws: MobyDraw[] = [];
     private modelInstances = new Set<SpyroMobyInstance>();
+    private metalTexture: SpyroTexture | null = null;
+    private metalSamplerBindings: GfxSamplerBinding[] | null = null;
+    private light = vec3.create();
 
-    constructor(private cache: GfxRenderCache, instances: SpyroMobyInstance[], levelModels: Map<number, SpyroMobyModel>, sharedModels: Map<number, SpyroMobyModel>) {
+    constructor(private cache: GfxRenderCache, instances: SpyroMobyInstance[], levelModels: Map<number, SpyroMobyModel>, sharedModels: Map<number, SpyroMobyModel>, metalTexture: SpyroTextureData | null) {
+        if (metalTexture !== null) {
+            this.metalTexture = new SpyroTexture(cache.device, metalTexture, "metal", false);
+            this.metalSamplerBindings = [{ gfxTexture: this.metalTexture.gfxTexture, gfxSampler: cache.createSampler(METAL_SAMPLER) }];
+            this.textures.push(this.metalTexture);
+        }
         for (const instance of instances) {
             const model = levelModels.get(instance.classId) ?? sharedModels.get(instance.classId);
             const anim = model?.animations[instance.animation];
@@ -246,7 +317,7 @@ export class SpyroMobyRenderer {
 
             let renderer = this.models.get(instance.classId);
             if (renderer === undefined) {
-                renderer = new MobyModelRenderer(cache, model, (flags) => this.getProgram(flags));
+                renderer = new MobyModelRenderer(cache, model, (flags) => this.getProgram(flags), this.metalSamplerBindings);
                 this.models.set(instance.classId, renderer);
                 if (renderer.texture !== null) {
                     this.textures.push(renderer.texture);
@@ -259,7 +330,9 @@ export class SpyroMobyRenderer {
             mat4.scale(modelMatrix, modelMatrix, [anim.scale, anim.scale, anim.scale]);
             const bounds = new AABB();
             bounds.transform(renderer.bounds[anim.meshIndex], modelMatrix);
-            this.draws.push({ model: renderer, anim, startFrame: instance.frame % anim.frames.length, modelMatrix, position, bounds });
+            const shinyMode = getShinyMode(instance, metalTexture !== null);
+            const shinyColor = shinyMode === ShinyMode.SPECULAR ? getSpecularColor(instance.specMetalColor) : vec4.create();
+            this.draws.push({ model: renderer, shinyMode, shinyColor, metalPhase: instance.specMetalColor & 0x1FF, animation: anim, startFrame: instance.frame % anim.frames.length, modelMatrix, position, bounds });
             this.modelInstances.add(instance);
         }
     }
@@ -291,11 +364,12 @@ export class SpyroMobyRenderer {
         template.setUniformBuffer(renderHelper.uniformBuffer);
         fillSpyroSceneParams(template, viewerInput, 0);
         const ticks = viewerInput.time * TICKS_PER_SECOND / 1000;
+        transformVec3Mat4w0(this.light, viewerInput.camera.worldMatrix, SPECULAR_LIGHT);
         for (const draw of this.draws) {
             if (!viewerInput.camera.frustum.contains(draw.bounds)) {
                 continue;
             }
-            draw.model.prepareToRender(renderInstManager, viewerInput.camera, draw, ticks);
+            draw.model.prepareToRender(renderInstManager, viewerInput.camera, draw, ticks, this.light);
         }
         renderInstManager.popTemplate();
     }
@@ -303,6 +377,9 @@ export class SpyroMobyRenderer {
     public destroy(device: GfxDevice): void {
         for (const model of this.models.values()) {
             model.destroy(device);
+        }
+        if (this.metalTexture !== null) {
+            device.destroyTexture(this.metalTexture.gfxTexture);
         }
     }
 }

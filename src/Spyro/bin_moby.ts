@@ -13,6 +13,8 @@ export interface SpyroMobyInstance {
     animation: number; // animation index to default to
     frame: number; // frame of animation to start at
     specMetalType: number;
+    shiny: boolean;
+    specMetalColor: number;
 }
 
 export interface SpyroMobyFrame {
@@ -30,6 +32,8 @@ export interface SpyroMobyAnimation {
 export interface SpyroMobyDrawGroup {
     textured: boolean;
     sprite: boolean;
+    shiny: boolean;
+    back: boolean;
     blendMode: SpyroBlendMode;
     offset: number;
     count: number;
@@ -74,6 +78,7 @@ interface AnimationFrame {
 
 interface Face {
     isSprite: boolean;
+    shiny: boolean;
     flags: number;
     vertices: number[];
     colors: number[];
@@ -109,6 +114,8 @@ interface TextureAtlas {
 interface DrawGroup {
     textured: boolean;
     sprite: boolean;
+    shiny: boolean;
+    back: boolean;
     blendMode: SpyroBlendMode;
     indices: number[];
 }
@@ -116,6 +123,7 @@ interface DrawGroup {
 export const SPYRO_MOBY_ATTR_STRIDE = 12;
 
 const MOBY_INSTANCE_SIZE = 88;
+const METAL_TILE_SIZE = 128;
 const MODEL_SLOT_COUNT = 64;
 const ATLAS_MIN_WIDTH = 256;
 const FACE_HIDDEN = 8;
@@ -251,7 +259,7 @@ function walkFaces(faceList: Uint8Array): Face[] {
             texWords = [data.getUint32(offset, true), data.getUint32(offset + 4, true), data.getUint32(offset + 8, true)];
             offset += 12;
         }
-        faces.push({ isSprite, flags: w0 & 15, vertices, colors, spriteSize, texWords, semiTransparent: (w1 & 1) !== 0 });
+        faces.push({ isSprite, shiny: !isQuad && (w0 & 4) !== 0, flags: w0 & 15, vertices, colors, spriteSize, texWords, semiTransparent: (w1 & 1) !== 0 });
     }
     return faces;
 }
@@ -347,30 +355,31 @@ function decodeAtlas(vram: SpyroVRAM, atlas: TextureAtlas): SpyroTextureData {
     return { width: atlas.width, height: atlas.height, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClasses(regionTexels) };
 }
 
-function addTriangles(group: DrawGroup, start: number, triangles: number[][], doubleSided: boolean): void {
+function addTriangles(group: DrawGroup, start: number, triangles: number[][], reversed: boolean): void {
     for (const [a, b, c] of triangles) {
-        group.indices.push(start + a, start + b, start + c);
-        if (doubleSided) {
+        if (reversed) {
             group.indices.push(start + a, start + c, start + b);
+        } else {
+            group.indices.push(start + a, start + b, start + c);
         }
     }
 }
 
 function flattenGroups(indices: number[], groups: Map<string, DrawGroup>): SpyroMobyDrawGroup[] {
-    return [...groups.values()].map(({ textured, sprite, blendMode, indices: groupIndices }) => {
+    return [...groups.values()].map(({ textured, sprite, shiny, back, blendMode, indices: groupIndices }) => {
         const offset = indices.length;
         for (const index of groupIndices) {
             indices.push(index);
         }
-        return { textured, sprite, blendMode, offset, count: groupIndices.length };
+        return { textured, sprite, shiny, back, blendMode, offset, count: groupIndices.length };
     });
 }
 
-function getGroup(groups: Map<string, DrawGroup>, textured: boolean, sprite: boolean, blendMode: SpyroBlendMode): DrawGroup {
-    const key = `${textured}_${sprite}_${blendMode}`;
+function getGroup(groups: Map<string, DrawGroup>, textured: boolean, sprite: boolean, shiny: boolean, back: boolean, blendMode: SpyroBlendMode): DrawGroup {
+    const key = `${textured}_${sprite}_${shiny}_${back}_${blendMode}`;
     let group = groups.get(key);
     if (group === undefined) {
-        group = { textured, sprite, blendMode, indices: [] };
+        group = { textured, sprite, shiny, back, blendMode, indices: [] };
         groups.set(key, group);
     }
     return group;
@@ -456,11 +465,15 @@ class MeshBuilder {
                         offsets[corner * 6 + 5] = SPRITE_CORNERS[k][1] * face.spriteSize[1];
                     }
                 }
+                const blendMode = texture?.blendMode ?? SpyroBlendMode.OPAQUE;
                 if (face.isSprite) {
-                    addTriangles(getGroup(groups, texture !== null, true, texture?.blendMode ?? SpyroBlendMode.OPAQUE), start, SPRITE_QUADS, false);
+                    addTriangles(getGroup(groups, texture !== null, true, false, false, blendMode), start, SPRITE_QUADS, false);
                 } else if ((face.flags & FACE_HIDDEN) === 0) {
-                    const group = getGroup(groups, texture !== null, false, texture?.blendMode ?? SpyroBlendMode.OPAQUE);
-                    addTriangles(group, start, face.vertices.length === 4 ? ANIM_QUADS : ANIM_TRIANGLES, (face.flags & 1) !== 0);
+                    const triangles = face.vertices.length === 4 ? ANIM_QUADS : ANIM_TRIANGLES;
+                    addTriangles(getGroup(groups, texture !== null, false, face.shiny, false, blendMode), start, triangles, false);
+                    if ((face.flags & 1) !== 0) {
+                        addTriangles(getGroup(groups, texture !== null, false, face.shiny, face.shiny, blendMode), start, triangles, true);
+                    }
                 }
             }
             return { attributes, groups: flattenGroups(indices, groups) };
@@ -549,7 +562,7 @@ function parseSimpleModel(data: DataView, offset: number, classId: number): Spyr
     // faces (8)
     const positions: number[] = [];
     const attributes: number[] = [];
-    const group: DrawGroup = { textured: false, sprite: false, blendMode: SpyroBlendMode.OPAQUE, indices: [] };
+    const group: DrawGroup = { textured: false, sprite: false, shiny: false, back: false, blendMode: SpyroBlendMode.OPAQUE, indices: [] };
     for (let i = 0; i < faceCount; i++, faceOffset += 8) {
         const w0 = data.getUint32(faceOffset, true);
         const w1 = data.getUint32(faceOffset + 4, true);
@@ -616,6 +629,26 @@ export function parseSpyroSharedMobyModels(file: ArrayBufferSlice): Map<number, 
     return models;
 }
 
+export function parseSpyroMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM): SpyroTextureData | null {
+    const data = file.createDataView();
+    const offset = data.getUint32(24, true) + 128;
+    const clutWord = data.getUint16(offset + 2, true);
+    const tpage = data.getUint16(offset + 6, true);
+    if (tpage === 0) {
+        return null;
+    }
+    const pageX = (tpage & 15) * 64 - 512;
+    const pageY = ((tpage >> 4) & 1) * 256;
+    const clut = getSpyroCLUT(vram, (clutWord & 31) * 16, clutWord >> 6, 256);
+    const texels = new Uint32Array(METAL_TILE_SIZE * METAL_TILE_SIZE);
+    for (let v = 0; v < METAL_TILE_SIZE; v++) {
+        for (let u = 0; u < METAL_TILE_SIZE; u++) {
+            texels[v * METAL_TILE_SIZE + u] = clut[(vram.getWord(pageX + (u >> 1), pageY + v) >> ((u & 1) * 8)) & 255];
+        }
+    }
+    return { width: METAL_TILE_SIZE, height: METAL_TILE_SIZE, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClasses([texels]) };
+}
+
 export function parseSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: number): SpyroMobyInstance[] {
     if (data.byteLength < 92) {
         return [];
@@ -633,7 +666,9 @@ export function parseSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: numb
             classId: gameNumber === 1 ? view.getInt16(offs + 54, true) : view.getUint8(offs + 54),
             animation: view.getUint8(offs + 60),
             frame: view.getUint8(offs + 62),
-            specMetalType: view.getUint8(offs + 79)
+            specMetalType: view.getUint8(offs + 79),
+            shiny: gameNumber === 1 && (view.getUint8(offs + 75) & 0x80) !== 0,
+            specMetalColor: view.getUint32(offs + 76, true) & 0xFFFFFF
         };
     }
 
