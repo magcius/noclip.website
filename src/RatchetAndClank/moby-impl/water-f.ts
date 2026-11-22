@@ -136,12 +136,12 @@ export class Water_F implements MobyImpl {
     private getOrCreateGeometries(updateKit: MobyUpdateKit): WaterGeometry {
         if (this.geometry) return this.geometry;
 
-        const colorLutPositions = new Float32Array(8 * 8 * 2);
+        const colorLutPositions = new Float32Array(8 * 8 * 4);
         for (let y = 0; y < 8; y++) {
             for (let x = 0; x < 8; x++) {
                 const vertexIndex = y * 8 + x;
-                colorLutPositions[vertexIndex * 2 + 0] = (x + 0.5) / 8;
-                colorLutPositions[vertexIndex * 2 + 1] = (y + 0.5) / 8;
+                colorLutPositions[vertexIndex * 4 + 0] = (x + 0.5) / 8;
+                colorLutPositions[vertexIndex * 4 + 1] = (y + 0.5) / 8;
             }
         }
 
@@ -175,9 +175,8 @@ export class Water_F implements MobyImpl {
             updateKit.renderHelper.renderCache,
             positions,
             this.vertexTexcoords,
-            null,
-            indices,
             colorLutPositions,
+            indices,
         );
 
         return this.geometry;

@@ -39,7 +39,7 @@ interface WaterRenderOptions {
     depthWrite: boolean;
     useAdditiveBlend: boolean;
     vertexColorTexture: GfxTexture | null;
-    vertexColorLayers: number[] | null;
+    vertexColorLayers: number[] | null; // if color lut enabled, the ith instance uses layer vertexColorLayers[i] from the vertex color texture array
     vertexColorScale: number;
 }
 
@@ -48,7 +48,6 @@ export class WaterProgram extends DeviceProgram {
     public static a_Position = 0;
     public static a_ST = 1;
     public static a_VertexColor = 2;
-    public static a_ColorLutCoords = 3;
     public static a_InstanceTransform0 = 4;
     public static a_InstanceTransform1 = 5;
     public static a_InstanceTransform2 = 6;
@@ -57,8 +56,9 @@ export class WaterProgram extends DeviceProgram {
     public static a_InstanceFogColor = 9;
     public static a_InstanceFogParams = 10;
     public static a_InstanceRenderParams = 11;
+    public static a_InstanceRenderParams2 = 12;
 
-    public static elementsPerInstance = 32;
+    public static elementsPerInstance = 36;
 
     public static ub_SceneParams = 0;
 
@@ -81,21 +81,22 @@ layout(binding = 1) uniform sampler2DArray u_VertexColorTexture;
 layout(location = ${WaterProgram.a_Position}) in vec3 a_Position;
 layout(location = ${WaterProgram.a_ST}) in vec2 a_ST;
 layout(location = ${WaterProgram.a_VertexColor}) in vec4 a_VertexColor;
-layout(location = ${WaterProgram.a_ColorLutCoords}) in vec2 a_ColorLutCoords;
 layout(location = ${WaterProgram.a_InstanceTransform0}) in vec4 a_InstanceTransform0;
 layout(location = ${WaterProgram.a_InstanceTransform1}) in vec4 a_InstanceTransform1;
 layout(location = ${WaterProgram.a_InstanceTransform2}) in vec4 a_InstanceTransform2;
-layout(location = ${WaterProgram.a_InstanceUVParams}) in vec4 a_InstanceUVParams; // xy = uv scroll, z = color lut layer, w = 0 means use mesh uvs, nonzero means use worldspace uvs with value as scale
-layout(location = ${WaterProgram.a_InstanceWobbleParams}) in vec4 a_InstanceWobbleParams; // x = wobble amount, y = wobble period, z = vertical wobble seed, w = uv wobble seed
+layout(location = ${WaterProgram.a_InstanceUVParams}) in vec4 a_InstanceUVParams; // xy=uv scroll, z=color lut layer, w=zero means mesh uvs are used as-is, else use worldspace position multiplied by this value as uvs
+layout(location = ${WaterProgram.a_InstanceWobbleParams}) in vec4 a_InstanceWobbleParams; // x=wobble amount, y=wobble period, z=vertical wobble seed, w=uv wobble seed
 layout(location = ${WaterProgram.a_InstanceFogColor}) in vec4 a_InstanceFogColor;
 layout(location = ${WaterProgram.a_InstanceFogParams}) in vec4 a_InstanceFogParams; // same as u_FogParams, overrides if fog alpha is non-zero
-layout(location = ${WaterProgram.a_InstanceRenderParams}) in vec4 a_InstanceRenderParams; // x=enable texture alpha, y=use color from lut texture instead of vertex color attribute, z=wobble seed is world position, w=vertex color scale
+layout(location = ${WaterProgram.a_InstanceRenderParams}) in vec4 a_InstanceRenderParams; // x=enable texture alpha, y=zero means color is used as-is, else color xy is coords into lut texture, z=wobble seed is world position, w=vertex color scale
+layout(location = ${WaterProgram.a_InstanceRenderParams2}) in vec4 a_InstanceRenderParams2; // x=use constant alpha instead of fragment alpha, y=constant alpha
 
 out vec4 v_Rgba;
 out vec2 v_ST;
 out float v_FogFactor;
 out vec3 v_FogColor;
 flat out vec4 v_RenderParams;
+flat out vec4 v_RenderParams2;
 
 ${RatchetShaderLib.LightingFunctions}
 
@@ -127,7 +128,7 @@ void main() {
     // get color from vertex color or color lut
     float useColorLut = a_InstanceRenderParams.y;
     float vertexColorScale = a_InstanceRenderParams.w;
-    v_Rgba = (useColorLut == 1.0 ? (textureLod(SAMPLER_2DArray(u_VertexColorTexture), vec3(a_ColorLutCoords, a_InstanceUVParams.z), 0.0)) : a_VertexColor) * vertexColorScale;
+    v_Rgba = (useColorLut == 1.0 ? textureLod(SAMPLER_2DArray(u_VertexColorTexture), vec3(a_VertexColor.xy, a_InstanceUVParams.z), 0.0) : a_VertexColor) * vertexColorScale;
 
     // uv
     vec2 uvPosition = a_ST;
@@ -148,6 +149,7 @@ void main() {
     v_FogColor = fogParams.color.rgb;
 
     v_RenderParams = a_InstanceRenderParams;
+    v_RenderParams2 = a_InstanceRenderParams2;
     gl_Position = UnpackMatrix(u_ClipFromWorld) * vec4(positionWorld, 1.0);
 }
 `;
@@ -160,17 +162,23 @@ in vec2 v_ST;
 in float v_FogFactor;
 in vec3 v_FogColor;
 flat in vec4 v_RenderParams;
+flat in vec4 v_RenderParams2;
 
 void main() {
     if (u_RenderSettings.x == 0.0) { gl_FragColor = vec4(v_Rgba.rgb / 2.0, v_Rgba.a); return; }
     vec4 textureSample = texture(SAMPLER_2D(u_FxTexture), v_ST);
-    float enableTextureAlpha = u_RenderSettings.y;
+    float enableTextureAlpha = v_RenderParams.x;
     if (enableTextureAlpha == 1.0) {
         textureSample.a *= 2.0;
     } else {
         textureSample.a = 1.0;
     }
     gl_FragColor = commonFragmentShader(v_Rgba, textureSample, v_FogFactor, 0.01, v_FogColor);
+    float useConstantAlpha = v_RenderParams2.x;
+    if (useConstantAlpha == 1.0) {
+        float constantAlpha = v_RenderParams2.y;
+        gl_FragColor.a = constantAlpha;
+    }
 }
 `;
 
@@ -181,7 +189,6 @@ export class WaterGeometry {
     public positionBuffer: GfxBuffer;
     public texcoordBuffer: GfxBuffer;
     public vertexColorBuffer: GfxBuffer;
-    public colorLutCoordsBuffer: GfxBuffer;
     public indexBuffer: GfxBuffer;
     public vertexCount: number;
     public indexCount: number;
@@ -190,23 +197,20 @@ export class WaterGeometry {
      * Takes in:
      * - positions as f32vec3[]
      * - texcoords as f32vec2[]
-     * - vertexColors as f32vec4[] or null for white
+     * - vertexColors as f32vec4[] or null for white; xy are texture coordinates when using a color LUT
      * - indices as u16[]
      */
-    constructor(private cache: GfxRenderCache, positions: Float32Array, texcoords: Float32Array, vertexColors: Float32Array | null, indices: Uint16Array, vertexColorTexturePositions: Float32Array | null = null) {
+    constructor(private cache: GfxRenderCache, positions: Float32Array, texcoords: Float32Array, vertexColors: Float32Array | null, indices: Uint16Array) {
         assert(positions.length % 3 === 0);
         this.vertexCount = positions.length / 3;
         assert(texcoords.length === this.vertexCount * 2);
         const colors = vertexColors ?? new Float32Array(this.vertexCount * 4).fill(1);
         assert(colors.length === this.vertexCount * 4);
-        const colorTexturePositions = vertexColorTexturePositions ?? new Float32Array(this.vertexCount * 2);
-        assert(colorTexturePositions.length === this.vertexCount * 2);
 
         const device = cache.device;
         this.positionBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, positions.buffer, positions.byteOffset, positions.byteLength);
         this.texcoordBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, texcoords.buffer, texcoords.byteOffset, texcoords.byteLength);
         this.vertexColorBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, colors.buffer, colors.byteOffset, colors.byteLength);
-        this.colorLutCoordsBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, colorTexturePositions.buffer, colorTexturePositions.byteOffset, colorTexturePositions.byteLength);
 
         this.indexCount = indices.length;
         this.indexBuffer = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, indices.buffer, indices.byteOffset, indices.byteLength);
@@ -215,22 +219,21 @@ export class WaterGeometry {
             { location: WaterProgram.a_Position, format: GfxFormat.F32_RGB, bufferByteOffset: 0, bufferIndex: 0 },
             { location: WaterProgram.a_ST, format: GfxFormat.F32_RG, bufferByteOffset: 0, bufferIndex: 1 },
             { location: WaterProgram.a_VertexColor, format: GfxFormat.F32_RGBA, bufferByteOffset: 0, bufferIndex: 2 },
-            { location: WaterProgram.a_ColorLutCoords, format: GfxFormat.F32_RG, bufferByteOffset: 0, bufferIndex: 3 },
 
-            { location: WaterProgram.a_InstanceTransform0, format: GfxFormat.F32_RGBA, bufferByteOffset: 0, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceTransform1, format: GfxFormat.F32_RGBA, bufferByteOffset: 4 * 4, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceTransform2, format: GfxFormat.F32_RGBA, bufferByteOffset: 8 * 4, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceUVParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 12 * 4, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceWobbleParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 16 * 4, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceFogColor, format: GfxFormat.F32_RGBA, bufferByteOffset: 20 * 4, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceFogParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 24 * 4, bufferIndex: 4 },
-            { location: WaterProgram.a_InstanceRenderParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 28 * 4, bufferIndex: 4 },
+            { location: WaterProgram.a_InstanceTransform0, format: GfxFormat.F32_RGBA, bufferByteOffset: 0, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceTransform1, format: GfxFormat.F32_RGBA, bufferByteOffset: 4 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceTransform2, format: GfxFormat.F32_RGBA, bufferByteOffset: 8 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceUVParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 12 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceWobbleParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 16 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceFogColor, format: GfxFormat.F32_RGBA, bufferByteOffset: 20 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceFogParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 24 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceRenderParams, format: GfxFormat.F32_RGBA, bufferByteOffset: 28 * 4, bufferIndex: 3 },
+            { location: WaterProgram.a_InstanceRenderParams2, format: GfxFormat.F32_RGBA, bufferByteOffset: 32 * 4, bufferIndex: 3 },
         ];
         const vertexBufferDescriptors = [
             { byteStride: 3 * 4, frequency: GfxVertexBufferFrequency.PerVertex },
             { byteStride: 2 * 4, frequency: GfxVertexBufferFrequency.PerVertex },
             { byteStride: 4 * 4, frequency: GfxVertexBufferFrequency.PerVertex },
-            { byteStride: 2 * 4, frequency: GfxVertexBufferFrequency.PerVertex },
             { byteStride: WaterProgram.elementsPerInstance * 4, frequency: GfxVertexBufferFrequency.PerInstance },
         ];
 
@@ -241,7 +244,6 @@ export class WaterGeometry {
         device.destroyBuffer(this.positionBuffer);
         device.destroyBuffer(this.texcoordBuffer);
         device.destroyBuffer(this.vertexColorBuffer);
-        device.destroyBuffer(this.colorLutCoordsBuffer);
         device.destroyBuffer(this.indexBuffer);
     }
 }
@@ -317,17 +319,16 @@ export class WaterRenderer {
                 useWorldspaceWobble ? 1 : 0,
                 vertexColorScale,
             );
+            instanceDataBuffer.ptr += fillVec4(instanceDataBuffer.f32View, instanceDataBuffer.ptr, useTextureAlpha || useVertexColorAlpha ? 0 : 1, blendAlpha, 0, 0);
         }
 
         const renderInst = this.renderHelper.renderInstManager.newRenderInst();
         renderInst.setMegaStateFlags({ depthWrite, depthCompare: GfxCompareMode.GreaterEqual });
         setAttachmentStateSimple(renderInst.getMegaStateFlags(), {
             blendMode: GfxBlendMode.Add,
-            blendSrcFactor: useTextureAlpha || useVertexColorAlpha ? GfxBlendFactor.SrcAlpha : GfxBlendFactor.ConstantAlpha,
-            blendDstFactor: useAdditiveBlend ? GfxBlendFactor.One : useTextureAlpha || useVertexColorAlpha ? GfxBlendFactor.OneMinusSrcAlpha : GfxBlendFactor.OneMinusConstantAlpha,
+            blendSrcFactor: GfxBlendFactor.SrcAlpha,
+            blendDstFactor: useAdditiveBlend ? GfxBlendFactor.One : GfxBlendFactor.OneMinusSrcAlpha,
         });
-        const effectiveBlendAlpha = useVertexColorAlpha ? 1 : blendAlpha;
-        renderInst.setBlendColor({ r: effectiveBlendAlpha, g: effectiveBlendAlpha, b: effectiveBlendAlpha, a: effectiveBlendAlpha });
         renderInst.setBindingLayouts(bindingLayouts);
         renderInst.setGfxProgram(this.program);
 
@@ -337,7 +338,6 @@ export class WaterRenderer {
                 { buffer: geometry.positionBuffer, byteOffset: 0 },
                 { buffer: geometry.texcoordBuffer, byteOffset: 0 },
                 { buffer: geometry.vertexColorBuffer, byteOffset: 0 },
-                { buffer: geometry.colorLutCoordsBuffer, byteOffset: 0 },
                 { buffer: instanceDataBuffer.gfxBuffer, byteOffset: instanceDataStartBytes },
             ],
             { buffer: geometry.indexBuffer, byteOffset: 0 },
