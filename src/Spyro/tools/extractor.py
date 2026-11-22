@@ -8,9 +8,9 @@ sf_index = 0
 sf_no_header_strikes = 0
 wad_header_end = False
 subfile_type_map = [
-    {"level": range(10, 79, 2), "cutscene": range(3, 7, 1), "starring": range(82, 102, 1)},
-    {"level": range(15, 72, 2), "cutscene": range(73, 96, 2), "starring": range(187, 197, 1)},
-    {"level": range(97, 170, 2), "cutscene": range(6, 67, 3), "starring": range(183, 195, 1)}
+    {"level": range(10, 79, 2), "cutscene": range(3, 7, 1), "starring": range(82, 102, 1), "shared": range(8, 9, 1)},
+    {"level": range(15, 72, 2), "cutscene": range(73, 96, 2), "starring": range(187, 197, 1), "shared": range(0)},
+    {"level": range(97, 170, 2), "cutscene": range(6, 67, 3), "starring": range(183, 195, 1), "shared": range(0)}
 ]
 
 base = "../../../data/"
@@ -54,7 +54,7 @@ with open(wad_path, "rb") as f:
             else:
                 sf_no_header_strikes = 0
                 extension = "bin"
-                for t in ["level", "cutscene", "starring"]:
+                for t in ["level", "cutscene", "starring", "shared"]:
                     if sf_index in subfile_type_map[game_number - 1][t]:
                         extension = t
                 if extension != "bin" and sf_size > 0: # skip non-level subfiles for noclip (overlays, menus, etc.)

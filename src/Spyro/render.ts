@@ -2,12 +2,13 @@ import { mat4, vec3 } from "gl-matrix";
 import { setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary";
 import { fillMatrix4x4 } from "../gfx/helpers/UniformBufferHelpers";
-import { GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertexBufferFrequency, GfxBindingLayoutDescriptor, GfxTexFilterMode, GfxWrapMode, GfxMipFilterMode, GfxCompareMode, GfxIndexBufferDescriptor, GfxVertexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxBlendMode, GfxBlendFactor } from "../gfx/platform/GfxPlatform";
+import { GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertexBufferFrequency, GfxBindingLayoutDescriptor, GfxTexFilterMode, GfxWrapMode, GfxMipFilterMode, GfxCompareMode, GfxIndexBufferDescriptor, GfxVertexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxBlendMode, GfxBlendFactor, GfxSamplerDescriptor } from "../gfx/platform/GfxPlatform";
 import { GfxInputLayout, GfxProgram } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { DeviceProgram } from "../Program";
 import { ViewerRenderInput } from "../viewer";
-import { SpyroSkybox, SpyroLevel, SpyroMobyInstance, SpyroGroundPart, SpyroMDLPolygon } from "./bin";
+import { SpyroSkybox, SpyroLevel, SpyroGroundPart, SpyroMDLPolygon } from "./bin";
+import { SpyroMobyInstance } from "./bin_moby";
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, setSortKeyDepth } from "../gfx/render/GfxRenderInstManager";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
@@ -17,7 +18,7 @@ import { Destroyable } from "../SceneBase";
 import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
 import { SpyroBlendMode, SpyroTexture } from "./texture";
 
-const enum ShaderFlags {
+export const enum SpyroShaderFlags {
     NONE = 0,
     TEXTURED = 1 << 0,
     WATER = 1 << 1,
@@ -25,29 +26,41 @@ const enum ShaderFlags {
     ALPHA_TEST = 1 << 3, // discard fully transparent texels
     DISCARD_STP = 1 << 4, // also discard STP texels (opaque part of semi-transparent)
     DISCARD_NON_STP = 1 << 5, // also discard non-STP texels (blended part of semi-transparent)
-    BLENDED = 1 << 6
+    BLENDED = 1 << 6,
+    MOBY = 1 << 7,
+    SPRITE = 1 << 8
 }
 
-const MOBY_POS_SCALE = 1.0 / 16.0;
+export const SPYRO_MOBY_POS_SCALE = 1.0 / 16.0;
+export const SPYRO_SORT_MAX_DEPTH = 0x40000;
+export const SPYRO_MEGA_STATE_BLEND: Partial<GfxMegaStateDescriptor>[] = [
+    makeBlendMegaState(GfxBlendFactor.OneMinusSrcAlpha), // average
+    makeBlendMegaState(GfxBlendFactor.One), // additive
+    makeBlendMegaState(GfxBlendFactor.One), // subtractive (stub, same as additive)
+    makeBlendMegaState(GfxBlendFactor.One) // quarter (stub, same as additive)
+];
+export const SPYRO_SAMPLER: GfxSamplerDescriptor = {
+    minFilter: GfxTexFilterMode.Point,
+    magFilter: GfxTexFilterMode.Point,
+    mipFilter: GfxMipFilterMode.Nearest,
+    wrapS: GfxWrapMode.Clamp,
+    wrapT: GfxWrapMode.Clamp
+};
+
 const MOBY_ROT_COLOR = colorNewFromRGBA(1, 1, 0, 1);
 const MOBY_DEBUG_FLAGS = { flags: DebugDrawFlags.WorldSpace };
 const BLEND_ALPHA = 0.5;
-const SORT_MAX_DEPTH = 0x40000;
 const UV_NONE = [0, 0];
-const MEGA_STATE_BLEND: Partial<GfxMegaStateDescriptor>[] = [
-    makeBlendMegaState(GfxBlendFactor.OneMinusSrcAlpha), // average
-    makeBlendMegaState(GfxBlendFactor.One), // additive
-    makeBlendMegaState(GfxBlendFactor.One), // subtractive (stub)
-    makeBlendMegaState(GfxBlendFactor.One) // quarter (stub)
-];
-const SHADER_DEFINES: [ShaderFlags, string][] = [
-    [ShaderFlags.TEXTURED, "TEXTURED"],
-    [ShaderFlags.WATER, "WATER"],
-    [ShaderFlags.SCROLL, "SCROLL"],
-    [ShaderFlags.ALPHA_TEST, "ALPHA_TEST"],
-    [ShaderFlags.DISCARD_STP, "DISCARD_STP"],
-    [ShaderFlags.DISCARD_NON_STP, "DISCARD_NON_STP"],
-    [ShaderFlags.BLENDED, "BLENDED"]
+const SHADER_DEFINES: [SpyroShaderFlags, string][] = [
+    [SpyroShaderFlags.TEXTURED, "TEXTURED"],
+    [SpyroShaderFlags.WATER, "WATER"],
+    [SpyroShaderFlags.SCROLL, "SCROLL"],
+    [SpyroShaderFlags.ALPHA_TEST, "ALPHA_TEST"],
+    [SpyroShaderFlags.DISCARD_STP, "DISCARD_STP"],
+    [SpyroShaderFlags.DISCARD_NON_STP, "DISCARD_NON_STP"],
+    [SpyroShaderFlags.BLENDED, "BLENDED"],
+    [SpyroShaderFlags.MOBY, "MOBY"],
+    [SpyroShaderFlags.SPRITE, "SPRITE"]
 ];
 const BINDING_LAYOUTS: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 1, numSamplers: 1 }];
 const MEGA_STATE_SKYBOX: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false };
@@ -68,10 +81,11 @@ const TILE_SCROLL_MAP: Record<number, Record<number, number[]>> = {
     }
 };
 
-class Shader extends DeviceProgram {
+export class SpyroShader extends DeviceProgram {
     public static ub_SceneParams = 0;
+    public static ub_DrawParams = 1;
 
-    constructor(flags: ShaderFlags) {
+    constructor(flags: SpyroShaderFlags) {
         super();
         for (const [flag, name] of SHADER_DEFINES) {
             this.setDefineBool(name, (flags & flag) !== 0);
@@ -88,6 +102,15 @@ layout(std140) uniform ub_SceneParams {
     float u_Time;
 };
 
+#ifdef MOBY
+layout(std140) uniform ub_DrawParams {
+    Mat4x4 u_Model;
+    vec4 u_SpriteRight;
+    vec4 u_SpriteUp;
+    float u_Blend;
+};
+#endif
+
 uniform sampler2D u_Texture;
 
 varying vec3 v_Color;
@@ -101,6 +124,12 @@ layout(location = 1) in vec4 a_Color;
 #ifdef TEXTURED
 layout(location = 2) in vec2 a_UV;
 #endif
+#ifdef MOBY
+layout(location = 3) in vec3 a_PositionNext;
+#endif
+#ifdef SPRITE
+layout(location = 4) in ivec2 a_SpriteOffset;
+#endif
 
 void main() {
     v_Color = a_Color.rgb;
@@ -109,6 +138,12 @@ void main() {
 #endif
 
     vec3 pos = a_Position;
+#ifdef MOBY
+    pos = (UnpackMatrix(u_Model) * vec4(mix(a_Position, a_PositionNext, u_Blend), 1.0)).xyz;
+#endif
+#ifdef SPRITE
+    pos += u_SpriteRight.xyz * float(a_SpriteOffset.x) + u_SpriteUp.xyz * float(a_SpriteOffset.y);
+#endif
 #ifdef WATER
     float t = u_Time * 0.12;
     float phase = dot(pos.xy, vec2(0.025, 0.03));
@@ -184,21 +219,38 @@ interface DrawGroup {
     indices: number[];
 }
 
-function getPosInNCSpace(dst: vec3, x: number, y: number, z: number): vec3 {
+export function getSpyroPosInNCSpace(dst: vec3, x: number, y: number, z: number): vec3 {
     // convert from z-up to y-up
     return vec3.set(dst, x, z, -y);
 }
 
 function getMobyPointer(instance: SpyroMobyInstance, index: number): MobyPointer {
-    const pos = getPosInNCSpace(vec3.create(), instance.x * MOBY_POS_SCALE, instance.y * MOBY_POS_SCALE, instance.z * MOBY_POS_SCALE);
-    const yawRad = ((instance.yaw + 64) & 0xFF) / 256 * (Math.PI * 2);
-    const tip = vec3.fromValues(pos[0] + Math.sin(yawRad) * 40, pos[1], pos[2] + Math.cos(yawRad) * 40);
+    const pos = getSpyroPosInNCSpace(vec3.create(), instance.x * SPYRO_MOBY_POS_SCALE, instance.y * SPYRO_MOBY_POS_SCALE, instance.z * SPYRO_MOBY_POS_SCALE);
+    const yawRad = (instance.yaw - 64) / 256 * (Math.PI * 2);
+    const tip = vec3.fromValues(pos[0] + Math.cos(yawRad) * 40, pos[1], pos[2] - Math.sin(yawRad) * 40);
     const label = `${instance.classId} (${index})`;
     const labelPos = vec3.fromValues(pos[0] - label.length * 7, pos[1] + 50, pos[2]); // roughly center it
     const r = ((instance.classId * 97) & 255) / 255;
     const g = ((instance.classId * 57) & 255) / 255;
     const b = ((instance.classId * 17) & 255) / 255;
     return { pos, tip, labelPos, color: colorNewFromRGBA(r, g, b, 1), label };
+}
+
+export function getSpyroSortKey(flags: SpyroShaderFlags): number {
+    if (flags & SpyroShaderFlags.BLENDED) {
+        return makeSortKey(GfxRendererLayer.TRANSLUCENT);
+    }
+    const layer = (flags & SpyroShaderFlags.ALPHA_TEST) ? GfxRendererLayer.OPAQUE + 1 : GfxRendererLayer.OPAQUE;
+    return makeSortKey(layer, flags);
+}
+
+export function fillSpyroSceneParams(template: GfxRenderInst, viewerInput: ViewerRenderInput, time: number): void {
+    let offs = template.allocateUniformBuffer(SpyroShader.ub_SceneParams, 20);
+    const d = template.mapUniformBufferF32(SpyroShader.ub_SceneParams);
+    // u_VPM (16)
+    offs += fillMatrix4x4(d, offs, viewerInput.camera.clipFromWorldMatrix);
+    // u_Time (1)
+    d[offs++] = time;
 }
 
 function makeBlendMegaState(blendDstFactor: GfxBlendFactor): Partial<GfxMegaStateDescriptor> {
@@ -219,7 +271,7 @@ function computePartCenter(part: SpyroGroundPart): vec3 {
         vec3.max(max, max, v as vec3);
     }
     vec3.lerp(center, min, max, 0.5);
-    return getPosInNCSpace(center, center[0], center[1], center[2]);
+    return getSpyroPosInNCSpace(center, center[0], center[1], center[2]);
 }
 
 function groupPolygons(mesh: LevelMesh, parts: SpyroGroundPart[], textures: SpyroTexture[]): DrawGroup[] {
@@ -252,32 +304,32 @@ function groupPolygons(mesh: LevelMesh, parts: SpyroGroundPart[], textures: Spyr
     return [...groups.values()];
 }
 
-function getShaderFlags(texture: SpyroTexture, blendMode: SpyroBlendMode, blended: boolean, isWater: boolean): ShaderFlags {
-    let flags = ShaderFlags.TEXTURED;
+export function getSpyroShaderFlags(texture: SpyroTexture, blendMode: SpyroBlendMode, blended: boolean, isWater: boolean): SpyroShaderFlags {
+    let flags = SpyroShaderFlags.TEXTURED;
     if (isWater) {
-        flags |= ShaderFlags.WATER;
+        flags |= SpyroShaderFlags.WATER;
     }
     if (texture.isScrolling) {
-        flags |= ShaderFlags.SCROLL;
+        flags |= SpyroShaderFlags.SCROLL;
     }
 
     if (blendMode === SpyroBlendMode.OPAQUE) {
         if (texture.hasTransparentTexels) {
-            flags |= ShaderFlags.ALPHA_TEST;
+            flags |= SpyroShaderFlags.ALPHA_TEST;
         }
     } else if (!blended) {
         // opaque texels of a semi-transparent texture
         if (texture.hasTransparentTexels || texture.hasStpTexels) {
-            flags |= ShaderFlags.ALPHA_TEST;
+            flags |= SpyroShaderFlags.ALPHA_TEST;
         }
         if (texture.hasStpTexels) {
-            flags |= ShaderFlags.DISCARD_STP;
+            flags |= SpyroShaderFlags.DISCARD_STP;
         }
     } else {
         // blended texels of a semi-transparent texture
-        flags |= ShaderFlags.BLENDED;
+        flags |= SpyroShaderFlags.BLENDED;
         if (texture.hasTransparentTexels || texture.hasOpaqueTexels) {
-            flags |= ShaderFlags.ALPHA_TEST | ShaderFlags.DISCARD_NON_STP;
+            flags |= SpyroShaderFlags.ALPHA_TEST | SpyroShaderFlags.DISCARD_NON_STP;
         }
     }
     return flags;
@@ -383,7 +435,7 @@ class LevelMesh {
 
 class LevelMeshRenderer {
     private buffers: Buffers;
-    private programs = new Map<ShaderFlags, GfxProgram>();
+    private programs = new Map<SpyroShaderFlags, GfxProgram>();
     private passesMDL: DrawPass[] = [];
     private passesLOD: DrawPass[] = [];
 
@@ -401,13 +453,7 @@ class LevelMeshRenderer {
 
     private buildMDLPasses(mesh: LevelMesh, groups: DrawGroup[], textures: SpyroTexture[], partCenters: vec3[]): void {
         const indices = mesh.indices;
-        const gfxSampler = this.cache.createSampler({
-            minFilter: GfxTexFilterMode.Point,
-            magFilter: GfxTexFilterMode.Point,
-            mipFilter: GfxMipFilterMode.Nearest,
-            wrapS: GfxWrapMode.Clamp,
-            wrapT: GfxWrapMode.Clamp
-        });
+        const gfxSampler = this.cache.createSampler(SPYRO_SAMPLER);
         const samplerBindings: GfxSamplerBinding[][] = textures.map((t) => [{ gfxTexture: t.gfxTexture, gfxSampler }]);
 
         for (const group of groups) {
@@ -417,10 +463,10 @@ class LevelMeshRenderer {
                 indices.push(i);
             }
             const blended = group.partIndex !== null;
-            const flags = getShaderFlags(textures[group.textureIndex], group.blendMode, blended, group.isWater);
+            const flags = getSpyroShaderFlags(textures[group.textureIndex], group.blendMode, blended, group.isWater);
             const samplers = samplerBindings[group.textureIndex];
             if (group.partIndex !== null) {
-                this.passesMDL.push(this.makePass(flags, samplers, count, offset, partCenters[group.partIndex], MEGA_STATE_BLEND[group.blendMode]));
+                this.passesMDL.push(this.makePass(flags, samplers, count, offset, partCenters[group.partIndex], SPYRO_MEGA_STATE_BLEND[group.blendMode]));
             } else {
                 this.passesMDL.push(this.makePass(flags, samplers, count, offset, null, null));
             }
@@ -443,28 +489,21 @@ class LevelMeshRenderer {
         }
         const count = indices.length - offset;
         if (count > 0) {
-            this.passesLOD.push(this.makePass(ShaderFlags.NONE, null, count, offset, null, null));
+            this.passesLOD.push(this.makePass(SpyroShaderFlags.NONE, null, count, offset, null, null));
         }
     }
 
-    private getProgram(flags: ShaderFlags): GfxProgram {
+    private getProgram(flags: SpyroShaderFlags): GfxProgram {
         let program = this.programs.get(flags);
         if (program === undefined) {
-            program = this.cache.createProgram(new Shader(flags));
+            program = this.cache.createProgram(new SpyroShader(flags));
             this.programs.set(flags, program);
         }
         return program;
     }
 
-    private makePass(flags: ShaderFlags, samplerBindings: GfxSamplerBinding[] | null, count: number, offset: number, center: vec3 | null, megaState: Partial<GfxMegaStateDescriptor> | null): DrawPass {
-        let sortKey: number;
-        if (flags & ShaderFlags.BLENDED) {
-            sortKey = makeSortKey(GfxRendererLayer.TRANSLUCENT);
-        } else {
-            const layer = (flags & ShaderFlags.ALPHA_TEST) ? GfxRendererLayer.OPAQUE + 1 : GfxRendererLayer.OPAQUE;
-            sortKey = makeSortKey(layer, flags);
-        }
-        return { program: this.getProgram(flags), sortKey, megaState, samplerBindings, count, offset, center };
+    private makePass(flags: SpyroShaderFlags, samplerBindings: GfxSamplerBinding[] | null, count: number, offset: number, center: vec3 | null, megaState: Partial<GfxMegaStateDescriptor> | null): DrawPass {
+        return { program: this.getProgram(flags), sortKey: getSpyroSortKey(flags), megaState, samplerBindings, count, offset, center };
     }
 
     public prepareToRender(renderInstManager: GfxRenderInstManager, viewMatrix: mat4, lod: boolean) {
@@ -484,7 +523,7 @@ class LevelMeshRenderer {
             renderInst.setMegaStateFlags(pass.megaState);
         }
         renderInst.sortKey = pass.center !== null
-            ? setSortKeyDepth(pass.sortKey, computeViewSpaceDepthFromWorldSpacePoint(viewMatrix, pass.center), SORT_MAX_DEPTH)
+            ? setSortKeyDepth(pass.sortKey, computeViewSpaceDepthFromWorldSpacePoint(viewMatrix, pass.center), SPYRO_SORT_MAX_DEPTH)
             : pass.sortKey;
         if (pass.samplerBindings !== null) {
             renderInst.setSamplerBindingsFromTextureMappings(pass.samplerBindings);
@@ -506,8 +545,8 @@ export class SpyroLevelRenderer {
     private scrollSpeed: number;
     private mesh: LevelMeshRenderer;
 
-    constructor(cache: GfxRenderCache, level: SpyroLevel, mobyInstances: SpyroMobyInstance[]) {
-        this.mobyPointers = mobyInstances.map(getMobyPointer);
+    constructor(cache: GfxRenderCache, level: SpyroLevel, mobyInstances: SpyroMobyInstance[], hasModel: (instance: SpyroMobyInstance) => boolean) {
+        this.mobyPointers = mobyInstances.map(getMobyPointer).filter((_, i) => !hasModel(mobyInstances[i]));
 
         const scrolling = new Set(TILE_SCROLL_MAP[level.gameNumber][level.id] ?? []);
         this.textures = level.textures.map((raw, i) => new SpyroTexture(cache.device, raw, `tile_${i}`, scrolling.has(i)));
@@ -529,12 +568,7 @@ export class SpyroLevelRenderer {
         template.setBindingLayouts(BINDING_LAYOUTS);
         template.setUniformBuffer(renderHelper.uniformBuffer);
 
-        let offs = template.allocateUniformBuffer(Shader.ub_SceneParams, 20);
-        const d = template.mapUniformBufferF32(Shader.ub_SceneParams);
-        // u_VPM (16)
-        offs += fillMatrix4x4(d, offs, viewerInput.camera.clipFromWorldMatrix);
-        // u_Time (1)
-        d[offs++] = viewerInput.time * this.scrollSpeed;
+        fillSpyroSceneParams(template, viewerInput, viewerInput.time * this.scrollSpeed);
 
         this.mesh.prepareToRender(renderHelper.renderInstManager, viewerInput.camera.viewMatrix, this.useLOD);
 
@@ -581,7 +615,7 @@ export class SpyroSkyboxRenderer implements Destroyable {
             }
         }
         this.drawCount = mesh.indices.length;
-        this.program = cache.createProgram(new Shader(ShaderFlags.NONE));
+        this.program = cache.createProgram(new SpyroShader(SpyroShaderFlags.NONE));
         this.buffers = mesh.build(cache);
     }
 
@@ -593,12 +627,12 @@ export class SpyroSkyboxRenderer implements Destroyable {
         renderInst.setMegaStateFlags(MEGA_STATE_SKYBOX);
         renderInst.sortKey = makeSortKey(GfxRendererLayer.BACKGROUND);
 
-        let offs = renderInst.allocateUniformBuffer(Shader.ub_SceneParams, 20);
-        const d = renderInst.mapUniformBufferF32(Shader.ub_SceneParams);
+        const offs = renderInst.allocateUniformBuffer(SpyroShader.ub_SceneParams, 20);
+        const d = renderInst.mapUniformBufferF32(SpyroShader.ub_SceneParams);
         // u_VPM (16)
         computeViewMatrixSkybox(SCRATCH_VIEW, viewerInput.camera);
         mat4.mul(SCRATCH_VIEW, viewerInput.camera.projectionMatrix, SCRATCH_VIEW);
-        offs += fillMatrix4x4(d, 0, SCRATCH_VIEW);
+        fillMatrix4x4(d, offs, SCRATCH_VIEW);
 
         this.buffers.setOnRenderInst(renderInst);
         renderInst.setDrawCount(this.drawCount);

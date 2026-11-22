@@ -50,14 +50,6 @@ export interface SpyroSkybox {
     parts: SkyboxPart[];
 }
 
-export interface SpyroMobyInstance {
-    x: number;
-    y: number;
-    z: number;
-    yaw: number;
-    classId: number;
-}
-
 class Parser {
     public offset: number = 0;
     private data: DataView;
@@ -109,12 +101,6 @@ class Parser {
         this.offset += n;
     }
 
-    public getInt8(): number {
-        const n = this.data.getInt8(this.offset);
-        this.offset += 1;
-        return n;
-    }
-
     public getUint8(): number {
         const n = this.data.getUint8(this.offset);
         this.offset += 1;
@@ -132,7 +118,7 @@ class Parser {
     }
 }
 
-const VRAM_SIZE = 524288;
+const VRAM_SIZE = 0x80000;
 const EMPTY_ARRAYBUFFERSLICE = new ArrayBufferSlice(new Uint8Array().buffer);
 const UV_CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]]; // TL, TR, BR, BL
 const UV_ROTATIONS = [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((j) => UV_CORNERS[(j + r) & 3]));
@@ -169,7 +155,7 @@ function readVertices(data: DataView, offset: number, count: number, origin: num
     return vertices;
 }
 
-function readColors(data: DataView, offset: number, count: number): number[][] {
+export function readSpyroColors(data: DataView, offset: number, count: number): number[][] {
     const colors: number[][] = Array(count);
     for (let i = 0; i < count; i++, offset += 4) {
         colors[i] = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2)];
@@ -285,7 +271,7 @@ function buildSkyboxPart(data: DataView, offset: number, gameNumber: number): Sk
     offset += vertexCount * 4;
 
     // colors (4)
-    const clut = readColors(data, offset, colorCount);
+    const clut = readSpyroColors(data, offset, colorCount);
     offset += colorCount * 4;
 
     const polygons = gameNumber === 1 ? readSkyPolygons(data, offset, polyCount) : readSkyPolygonStrips(data, offset, polyCount);
@@ -337,7 +323,7 @@ export function buildSpyroLevel(data: DataView, textures: SpyroRawTexture[], gam
         offset += header.lodVertexCount * 4;
 
         // LOD colors (4)
-        const clutLOD = readColors(data, offset, header.lodColorCount);
+        const clutLOD = readSpyroColors(data, offset, header.lodColorCount);
         offset += header.lodColorCount * 4;
 
         // LOD polys (8)
@@ -380,7 +366,7 @@ export function buildSpyroLevel(data: DataView, textures: SpyroRawTexture[], gam
         offset += header.mdlVertexCount * 4;
 
         // MDL colors (4)
-        const clut = readColors(data, offset, header.mdlColorCount);
+        const clut = readSpyroColors(data, offset, header.mdlColorCount);
         offset += header.mdlColorCount * 4;
 
         // MID colors (4)
@@ -429,30 +415,6 @@ export function buildSpyroLevel(data: DataView, textures: SpyroRawTexture[], gam
     return { textures, gameNumber, id, parts };
 }
 
-export function parseSpyroMobyInstances(data: ArrayBufferSlice): SpyroMobyInstance[] {
-    if (data.byteLength < 92) {
-        return [];
-    }
-
-    const section = new Parser(data);
-    const count = section.getUint32();
-    const instances: SpyroMobyInstance[] = Array(count);
-    for (let i = 0; i < count; i++) {
-        section.skip(12);
-        const x = section.getUint32();
-        const y = section.getUint32();
-        const z = section.getUint32();
-        section.skip(30);
-        const classId = section.getUint8();
-        section.skip(15);
-        const yaw = section.getInt8();
-        section.skip(17);
-        instances[i] = { x, y, z, yaw, classId };
-    }
-
-    return instances;
-}
-
 export function parseSpyroLevelData(data: ArrayBufferSlice, isStandard: boolean): SpyroLevelData {
     const file = new Parser(data);
 
@@ -483,8 +445,7 @@ export function parseSpyroLevelData(data: ArrayBufferSlice, isStandard: boolean)
         // sound effect section
     }
 
-    // subfile 3 is entirely moby animations (and the models themselves maybe?)
-    // offsets to these are located at 0x50 and there's up to 64 of them
+    // subfile 3 is entirely mobys
 
     const subfile4 = new Parser(file.getSubfile(3));
     let mobyInstances;

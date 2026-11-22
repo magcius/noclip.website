@@ -23,10 +23,15 @@ interface TextureHeader {
     // also lod, tny and spr, but unused here
 }
 
-export interface SpyroRawTexture {
+export interface SpyroTextureData {
+    width: number;
+    height: number;
+    mips: Uint8Array[];
+    texelClasses: SpyroTexelClass;
+}
+
+export interface SpyroRawTexture extends SpyroTextureData {
     mid: TextureDefinition;
-    levels: Uint8Array[];
-    texelClasses: TexelClass;
 }
 
 export class SpyroVRAM {
@@ -63,22 +68,21 @@ export class SpyroTexture {
     public hasStpTexels: boolean;
     public hasTransparentTexels: boolean;
 
-    constructor(device: GfxDevice, raw: SpyroRawTexture, name: string, public isScrolling: boolean) {
-        this.hasOpaqueTexels = (raw.texelClasses & TexelClass.OPAQUE) !== 0;
-        this.hasStpTexels = (raw.texelClasses & TexelClass.STP) !== 0;
-        this.hasTransparentTexels = (raw.texelClasses & TexelClass.TRANSPARENT) !== 0;
+    constructor(device: GfxDevice, data: SpyroTextureData, name: string, public isScrolling: boolean) {
+        this.hasOpaqueTexels = (data.texelClasses & SpyroTexelClass.OPAQUE) !== 0;
+        this.hasStpTexels = (data.texelClasses & SpyroTexelClass.STP) !== 0;
+        this.hasTransparentTexels = (data.texelClasses & SpyroTexelClass.TRANSPARENT) !== 0;
 
-        const size = 32 << (raw.levels.length - 1);
         this.gfxTexture = device.createTexture({
-            width: size, height: size,
-            numLevels: raw.levels.length,
+            width: data.width, height: data.height,
+            numLevels: data.mips.length,
             pixelFormat: GfxFormat.U8_RGBA_NORM,
             usage: GfxTextureUsage.Sampled,
             dimension: GfxTextureDimension.n2D,
             depthOrArrayLayers: 1
         });
         device.setResourceName(this.gfxTexture, name);
-        device.uploadTextureData(this.gfxTexture, 0, raw.levels);
+        device.uploadTextureData(this.gfxTexture, 0, data.mips);
     }
 }
 
@@ -90,7 +94,7 @@ export enum SpyroBlendMode {
     QUARTER = 3, // B + F/4
 }
 
-const enum TexelClass {
+export const enum SpyroTexelClass {
     TRANSPARENT = 1 << 0,
     STP = 1 << 1,
     OPAQUE = 1 << 2,
@@ -111,12 +115,12 @@ const turn = (src: Uint32Array, s: number) => remap(src, s, (x, y) => x * s + (s
 const mirror = (src: Uint32Array, s: number) => remap(src, s, (x, y) => y * s + (s - 1 - x));
 const flip = (src: Uint32Array, s: number) => remap(src, s, (x, y) => (s - 1 - y) * s + x);
 
-function getTexelClasses(levels: Uint32Array[]): TexelClass {
+export function getSpyroTexelClasses(levels: Uint32Array[]): SpyroTexelClass {
     let classes = 0;
     for (const level of levels) {
         for (let i = 0; i < level.length; i++) {
             const alpha = level[i] >>> 24;
-            classes |= alpha === TEXEL_ALPHA_TRANSPARENT ? TexelClass.TRANSPARENT : alpha === TEXEL_ALPHA_STP ? TexelClass.STP : TexelClass.OPAQUE;
+            classes |= alpha === TEXEL_ALPHA_TRANSPARENT ? SpyroTexelClass.TRANSPARENT : alpha === TEXEL_ALPHA_STP ? SpyroTexelClass.STP : SpyroTexelClass.OPAQUE;
         }
     }
     return classes;
@@ -217,7 +221,7 @@ function colorBitsToRGBA(word: number): number {
     return (r | (g << 8) | (b << 16) | (a << 24)) >>> 0;
 }
 
-function getCLUT(vram: SpyroVRAM, px: number, py: number, n: number): Uint32Array {
+export function getSpyroCLUT(vram: SpyroVRAM, px: number, py: number, n: number): Uint32Array {
     const clut = new Uint32Array(n);
     for (let i = 0; i < n; i++) {
         clut[i] = colorBitsToRGBA(vram.getWordByIndex((py * 512 + px) + i));
@@ -232,7 +236,7 @@ function decodeTile(vram: SpyroVRAM, tex: TextureDefinition, gameNumber: number)
     const startY = tex.y;
     const texels = new Uint32Array(size * size);
     if (tex.bitDepth === 4) {
-        const clut = getCLUT(vram, tex.pageX, tex.pageY, 16);
+        const clut = getSpyroCLUT(vram, tex.pageX, tex.pageY, 16);
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < size / 4; x++) {
                 const word = vram.getWord((startX >> 2) + x, startY + y);
@@ -242,7 +246,7 @@ function decodeTile(vram: SpyroVRAM, tex: TextureDefinition, gameNumber: number)
             }
         }
     } else if (tex.bitDepth === 8) {
-        const clut = getCLUT(vram, tex.pageX, tex.pageY, 256);
+        const clut = getSpyroCLUT(vram, tex.pageX, tex.pageY, 256);
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < size / 2; x++) {
                 const word = vram.getWord((startX >> 1) + x, startY + y);
@@ -278,17 +282,18 @@ function combineCorners(corners: Uint32Array[], size: number): Uint32Array {
 export function buildSpyroRawTextures(vram: SpyroVRAM, textureTable: DataView, gameNumber: number, levelId: number, subLevelId: number): SpyroRawTexture[] {
     const invalidCOR = (gameNumber === 3 && subLevelId > 0) ? S3_SUBLEVEL_INVALID_COR_TEXTURES.get(levelId) ?? [] : [];
     return parseSpyroTextureTable(textureTable, gameNumber).map(({ mid, cor }, i) => {
-        const levels: Uint32Array[] = [];
+        const mips: Uint32Array[] = [];
         if (!invalidCOR.includes(i)) {
-            levels.push(combineCorners(cor.map((c) => decodeTile(vram, c, gameNumber)), cor[0].size));
+            mips.push(combineCorners(cor.map((c) => decodeTile(vram, c, gameNumber)), cor[0].size));
         }
-        levels.push(decodeTile(vram, mid, gameNumber));
+        mips.push(decodeTile(vram, mid, gameNumber));
 
-        const texelClasses = getTexelClasses(levels);
+        const texelClasses = getSpyroTexelClasses(mips);
         if (gameNumber === 1) {
             // unknown s1 semi-transparency bits, but semi-transparent textures always contain STP texels
-            mid.semiTransparent = (texelClasses & TexelClass.STP) !== 0;
+            mid.semiTransparent = (texelClasses & SpyroTexelClass.STP) !== 0;
         }
-        return { mid, levels: levels.map((level) => new Uint8Array(level.buffer)), texelClasses };
+        const size = Math.sqrt(mips[0].length);
+        return { mid, width: size, height: size, mips: mips.map((mip) => new Uint8Array(mip.buffer)), texelClasses };
     });
 }
