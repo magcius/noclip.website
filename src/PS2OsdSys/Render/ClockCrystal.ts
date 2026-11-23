@@ -74,6 +74,7 @@ void main() {
     float t_CameraNormalDotHighlight = t_ViewDotScale * 10.0 * t_CameraNormalDot * t_CameraNormalDot * t_CameraNormalDot * t_CameraNormalDot;
     if (t_CameraNormalDot > 0.9)
         t_CameraNormalDotHighlight *= (1.0 - cos((1.0 - t_CameraNormalDot) * PI * 10.0)) * 0.5;
+    // TODO: Verify these highlight intensities
     t_CameraNormalDotHighlight /= 255.0;
 
     float RefractiveBoost = u_Magnification_Refraction_TexScrollStep_RefractiveBoost.w;

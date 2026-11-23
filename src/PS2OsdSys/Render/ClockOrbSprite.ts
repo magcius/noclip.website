@@ -41,10 +41,9 @@ out vec2 v_TexCoord;
 out float v_Highlight;
 
 void main() {
-    vec3 t_FlareViewPos = mat3(UnpackMatrix(u_ViewFromWorld)) * a_Position;
-    vec3 t_FlarePos = u_FlarePos.xyz + t_FlareViewPos;
-    vec4 t_FlarePosWorld = UnpackMatrix(u_ClipFromWorld) * vec4(t_FlarePos, 1.0f);
-    gl_Position = t_FlarePosWorld;
+    vec3 t_FlareViewPos = (UnpackMatrix(u_ViewFromWorld) * vec4(u_FlarePos.xyz, 1.0f)).xyz;
+    vec3 t_VertViewPos = t_FlareViewPos + a_Position;
+    gl_Position = UnpackMatrix(u_ClipFromView) * vec4(t_VertViewPos, 1.0f);
     if (gl_VertexID < 4) {
         // Blur part
         v_Color = u_BlurColor;

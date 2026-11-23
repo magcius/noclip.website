@@ -1250,7 +1250,17 @@ class SceneSelect extends Panel {
         this.sceneDescList.setItems(this.sceneDescs.map((g): ScrollSelectItem => {
             if (typeof g === 'string')
                 return { type: ScrollSelectItemType.Header, name: g };
-            else
+            else if (g.audio) {
+                const fullSpan = document.createElement('span');
+                const textSpan = document.createElement('span');
+                textSpan.textContent = g.name;
+                fullSpan.appendChild(textSpan);
+                const audioIconSpan = document.createElement('span');
+                audioIconSpan.style.paddingLeft = '10px';
+                setFontelloIcon(audioIconSpan, FontelloIcon.volume);
+                fullSpan.appendChild(audioIconSpan);
+                return { type: ScrollSelectItemType.Selectable, name: g.name, html: fullSpan };
+            } else
                 return { type: ScrollSelectItemType.Selectable, name: g.name };
         }));
         this.syncFlairs();
@@ -2358,7 +2368,7 @@ export class LayerPanel extends Panel {
 }
 
 class VolumeSlider implements BottomBarWidget {
-    public onchanged: ((vol: number) => void) | null = null;
+    public onchanged: ((vol: number, interactive: boolean) => void) | null = null;
     public elem: HTMLElement;
     private ball: HTMLElement;
 
@@ -2380,6 +2390,7 @@ class VolumeSlider implements BottomBarWidget {
         bar.style.height = '3px';
         bar.style.borderRadius = '2px';
         bar.style.userSelect = 'none';
+        bar.style.boxShadow = '0px 0px 2px black';
         this.elem.appendChild(bar);
 
         this.ball = document.createElement('div');
@@ -2391,6 +2402,7 @@ class VolumeSlider implements BottomBarWidget {
         this.ball.style.left = '-8px';
         this.ball.style.pointerEvents = 'auto';
         this.ball.style.userSelect = 'none';
+        this.ball.style.boxShadow = '0px 0px 2px black';
         this.ball.onpointerdown = this.onPointerDown.bind(this);
         this.ball.onpointerup = this.onPointerUp.bind(this);
         this.ball.onpointercancel = this.onPointerUp.bind(this);
@@ -2403,17 +2415,22 @@ class VolumeSlider implements BottomBarWidget {
         this.onPointerMove(ev);
     }
 
-    private onPointerMove(ev: PointerEvent) {
+    private sendChangedEvent(ev: PointerEvent, interactive: boolean) {
         const elemRect = this.elem.getBoundingClientRect();
         const newX = clamp(ev.x, elemRect.left, elemRect.right) - elemRect.left;
         this.ball.style.left = `${newX - 8}px`;
         if (this.onchanged)
-            this.onchanged(newX / (elemRect.right - elemRect.left));
+            this.onchanged(newX / (elemRect.right - elemRect.left), interactive);
+    }
+
+    private onPointerMove(ev: PointerEvent) {
+        this.sendChangedEvent(ev, true);
     }
 
     private onPointerUp(ev: PointerEvent) {
         this.ball.onpointermove = null;
         this.ball.releasePointerCapture(ev.pointerId);
+        this.sendChangedEvent(ev, false);
     }
 
     public setVisible(v: boolean): void {
@@ -2617,6 +2634,7 @@ abstract class SingleIconButton implements BottomBarWidget {
         this.tooltipElem.style.pointerEvents = 'none';
         this.tooltipElem.style.userSelect = 'none';
         this.tooltipElem.style.opacity = '0';
+        this.tooltipElem.style.whiteSpace = 'nowrap';
         this.elem.appendChild(this.tooltipElem);
     }
 
@@ -2854,6 +2872,7 @@ class FullscreenButton extends SingleIconButton {
 class PlayPauseButton extends SingleIconButton {
     public onplaypause: ((shouldBePlaying: boolean) => void) | null = null;
     public isPlaying: boolean = false;
+    public inAutoplayFailure: boolean = false;
 
     constructor() {
         super();
@@ -2863,17 +2882,32 @@ class PlayPauseButton extends SingleIconButton {
     public override syncStyle(): void {
         super.syncStyle();
         setFontelloIcon(this.icon, this.isPlaying ? FontelloIcon.pause : FontelloIcon.play);
-        this.tooltipElem.textContent = this.isPlaying ? 'Pause' : 'Play';
+        if (this.inAutoplayFailure) {
+            this.tooltipElem.textContent = 'Click to play with audio';
+            this.isHover = true;
+            super.syncStyle();
+        } else
+            this.tooltipElem.textContent = this.isPlaying ? 'Pause' : 'Play';
     }
 
     public setIsPlaying(isPlaying: boolean): void {
         this.isPlaying = isPlaying;
+        this.inAutoplayFailure = false;
         this.syncStyle();
     }
 
     public onClick() {
         if (this.onplaypause !== null)
             this.onplaypause(!this.isPlaying);
+    }
+
+    public setAutoplayFailure() {
+        this.inAutoplayFailure = true;
+        this.syncStyle();
+    }
+
+    public override isAnyPanelExpanded(): boolean {
+        return super.isAnyPanelExpanded() || this.inAutoplayFailure;
     }
 }
 

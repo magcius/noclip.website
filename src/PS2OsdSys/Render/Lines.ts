@@ -50,7 +50,8 @@ void main() {
     vec4 Pos0 = vec4(u_LinePos[gl_InstanceID * 2].xyz, 1.0f);
     vec4 Pos1 = vec4(u_LinePos[gl_InstanceID * 2 + 1].xyz, 1.0f);
 
-    // Intentionally make lines narrower along the Y axis to emulate the halved pixel aspect ratio.
+    // Make lines half as wide along the Y axis to
+    // emulate the pixel aspect ratio of one field.
     float CameraAspectCorrect = u_LinePos[0].w / 2.0;
 
     vec4 Pos0ClipNDC = ClipFromWorld * Pos0;

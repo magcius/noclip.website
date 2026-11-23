@@ -5,7 +5,7 @@ import IBIOSScene from "./IBIOSScene";
 import {GfxrGraphBuilder, GfxrRenderTargetID} from "../gfx/render/GfxRenderGraph";
 import {ViewerRenderInput} from "../viewer";
 
-const STABLE_TICK_RATE = 1.0 / 60.0;
+const STABLE_TICK_RATE = 1000.0 / 60.0;
 
 export interface DrawParams {
     builder: GfxrGraphBuilder,
@@ -28,16 +28,16 @@ export abstract class BIOSModule<StableStateType> {
 
     public tick(time: number) {
         if (this.lastStableTickTime === null) {
-            this.stableTick();
+            this.lastStableTickTime = time;
+            this.stableTick(time);
             this.stableStateOps.copyStableState(this.prevStableState, this.tickStableState);
             this.stableStateOps.copyStableState(this.drawStableState, this.prevStableState);
-            this.lastStableTickTime = time;
             return;
         }
         while (this.lastStableTickTime < time) {
-            this.stableStateOps.copyStableState(this.prevStableState, this.tickStableState);
-            this.stableTick();
             this.lastStableTickTime += STABLE_TICK_RATE;
+            this.stableStateOps.copyStableState(this.prevStableState, this.tickStableState);
+            this.stableTick(this.lastStableTickTime);
         }
         this.interpolateDrawStableState(time);
     }
@@ -60,7 +60,7 @@ export abstract class BIOSModule<StableStateType> {
      *
      * Make all stable state accesses through this.tickStableState.
      */
-    protected abstract stableTick(): void;
+    protected abstract stableTick(time: number): void;
 
     /**
      * In the original, tick and draw were performed in the same call flow.

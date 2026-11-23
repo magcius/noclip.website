@@ -144,6 +144,7 @@ import { IS_DEVELOPMENT } from './BuildVersion.js';
 import { GfxPlatform } from './gfx/platform/GfxPlatform.js';
 import { SaveState, SaveStateSerializer } from './SaveState.js';
 import ArrayBufferSlice from './ArrayBufferSlice.js';
+import {clamp} from "./MathHelpers";
 
 const sceneGroups: (string | SceneGroup)[] = [
     "Development",
@@ -598,6 +599,8 @@ class Main {
     private setIsPlayingInitially(v: boolean): void {
         this.setIsPlaying(v && this.initialPlayAllowed());
         this.isUserPlaying = v;
+        if (v && !this.isPlaying)
+            this.ui.playPauseButton.setAutoplayFailure();
     }
 
     private setIsPlaying(v: boolean): void {
@@ -1034,17 +1037,29 @@ class Main {
 
         this.ui.muteButton.onmuteunmute = (mute: boolean) => {
             this.mute = mute;
+            window.localStorage.setItem("Muted", mute ? "1" : "0");
             this.updateVolume();
         };
-        this.ui.muteButton.setMute(this.mute);
         this.ui.muteButton.setVisible(true);
 
-        this.ui.volumeSlider.onchanged = (vol: number) => {
+        this.ui.volumeSlider.onchanged = (vol: number, interactive: boolean) => {
             this.volume = vol;
             this.updateVolume();
+            if (!interactive)
+                window.localStorage.setItem("Volume", vol.toString());
         };
-        this.ui.volumeSlider.setVolume(this.volume);
         this.ui.volumeSlider.setVisible(true);
+
+        const storedMute = window.localStorage.getItem("Muted");
+        this.mute = storedMute === "1";
+        this.ui.muteButton.setMute(this.mute);
+
+        const storedVolume = window.localStorage.getItem("Volume");
+        if (storedVolume !== null)
+            this.volume = clamp(Number.parseFloat(storedVolume), 0, 1);
+        this.ui.volumeSlider.setVolume(this.volume);
+
+        this.updateVolume();
     }
 
     private destroyAudioContext() {

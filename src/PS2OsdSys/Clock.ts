@@ -616,7 +616,7 @@ export class ClockModule extends BIOSModule<StableState> {
         this.tickStableState.minuteProgressUnfilteredUint16 = minuteProgressTarget;
 
         this.tickStableState.orbLocalY = (this.hourProgressFraction * 7.25 + 10.0) * this.orbLocalYScale;
-        this.hourProgressFraction = ((1 - this.remainingHourFraction_2) - this.hourProgressFraction) * 0.005;
+        this.hourProgressFraction += ((1 - this.remainingHourFraction_2) - this.hourProgressFraction) * 0.005;
     }
 
     private initClockProgressValues() {
@@ -631,7 +631,7 @@ export class ClockModule extends BIOSModule<StableState> {
 
         this.remainingHourFraction = 1.0 - this.getCurrentMinutesFloat() / 60.0;
         this.remainingHourFraction_2 = this.remainingHourFraction;
-        this.hourProgressFraction = ((1 - this.remainingHourFraction_2) - this.hourProgressFraction) * 0.005;
+        this.hourProgressFraction = 0;
         this.tickStableState.orbLocalY = (this.hourProgressFraction * 7.25 + 10.0) * this.orbLocalYScale;
     }
 
@@ -709,12 +709,21 @@ export class ClockModule extends BIOSModule<StableState> {
     private currentMinutes: number = 0;
     private currentSeconds: number = 0;
     private currentMilliseconds: number = 0;
-    private updateClockFromLatestRTC() {
+    private rtcFrameTimeDelta: number | null = null;
+    private updateClockFromLatestRTC(frameTime: number | null) {
         const date = new Date();
+        let subMsRemainder = 0;
+        if (frameTime !== null) {
+            if (this.rtcFrameTimeDelta === null)
+                this.rtcFrameTimeDelta = date.getTime() - frameTime;
+            const frameLockedTime = this.rtcFrameTimeDelta + frameTime;
+            date.setTime(frameLockedTime);
+            subMsRemainder = frameLockedTime - date.getTime();
+        }
         this.currentHours = date.getHours();
         this.currentMinutes = date.getMinutes();
         this.currentSeconds = date.getSeconds();
-        this.currentMilliseconds = date.getMilliseconds();
+        this.currentMilliseconds = date.getMilliseconds() + subMsRemainder;
     }
 
     private orbRenderObjects: OrbRenderObject[] = nArray(NUM_ORBS, () => new OrbRenderObject());
@@ -779,7 +788,7 @@ export class ClockModule extends BIOSModule<StableState> {
         for (let i = 0; i < NUM_ORBS; ++i) {
             mat4.identity(this.orbRenderBlockTemplate.objMtx);
             mat4.rotateZ(this.orbRenderBlockTemplate.objMtx, this.orbRenderBlockTemplate.objMtx,
-                this.drawStableState.twelveHourProgressUint16 * -MathConstants.TAU / 0x10000);
+                this.drawStableState.twelveHourProgressUint16 * -MathConstants.TAU / 0x10000 - Math.PI);
             mat4.rotateY(this.orbRenderBlockTemplate.objMtx, this.orbRenderBlockTemplate.objMtx,
                 this.drawStableState.minuteProgressUint16 * MathConstants.TAU / 0x10000);
             mat4.rotateZ(this.orbRenderBlockTemplate.objMtx, this.orbRenderBlockTemplate.objMtx, -Math.PI);
@@ -1028,7 +1037,7 @@ export class ClockModule extends BIOSModule<StableState> {
         }
     }
 
-    protected stableTick() {
+    protected stableTick(time: number) {
         this.tickStableState.frameCounter = this.frameCounter;
 
         this.frameCounter += 1;
@@ -1036,7 +1045,7 @@ export class ClockModule extends BIOSModule<StableState> {
         this.tickClockProgress();
         this.tickDisplayModeInterp();
         this.tickBG();
-        this.updateClockFromLatestRTC();
+        this.updateClockFromLatestRTC(time);
     }
 
     public draw(params: DrawParams) {
@@ -1084,7 +1093,7 @@ export class ClockModule extends BIOSModule<StableState> {
         vec3.set(this.eyeDirection, 0, 0, 1);
         vec3.set(this.eyeUpDirection, 0, 1, 0);
         vec3.set(this.cameraPosition, 0, 0, -103);
-        this.updateClockFromLatestRTC();
+        this.updateClockFromLatestRTC(null);
         this.initClockProgress();
 
         // TODO: remove test

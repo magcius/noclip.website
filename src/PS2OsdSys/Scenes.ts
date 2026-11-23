@@ -35,6 +35,7 @@ import {ClockModule} from "./Clock";
 import ClockCrystalGeometry from "./Render/ClockCrystal";
 import FullscreenBlitGeometry from "./Render/FullscreenBlit";
 import ClockOrbSpriteGeometry from "./Render/ClockOrbSprite";
+import {Mat4Identity, setMatrixTranslation} from "../MathHelpers";
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,
@@ -170,7 +171,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
             mat4.copy(this.lastWorldMatrix, viewerInput.camera.worldMatrix);
         }
 
-        const data = template.allocateUniformBufferF32(BaseProgram.ub_SceneParams, 32);
+        const data = template.allocateUniformBufferF32(BaseProgram.ub_SceneParams, 48);
         let offs = 0;
 
         mat4.mul(scratchMat, viewerInput.camera.clipFromWorldMatrix, noclipSpaceFromOsdSysSpace);
@@ -178,6 +179,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
         mat4.mul(scratchMat, viewerInput.camera.viewMatrix, noclipSpaceFromOsdSysSpace);
         offs += fillMatrix4x4(data, offs, scratchMat);
+
+        offs += fillMatrix4x4(data, offs, viewerInput.camera.projectionMatrix);
     }
 
     public serializeSaveState(dst: ArrayBuffer, offs: number): number {
@@ -196,7 +199,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {
         this.cameraAspect = viewerInput.camera.aspect;
-        this.activeModule.tick(viewerInput.time / 1000.0);
+        this.activeModule.tick(viewerInput.time);
 
         // Prepare for rendering.
         this.renderHelper.debugDraw.beginFrame(
@@ -280,8 +283,18 @@ export const sceneGroup: SceneGroup = {
     id: "PS2Bios",
     name: "PS2 Bios",
     sceneDescs: [
-        new OsdSysSceneDesc("BIOS", "BIOS", {
+        new OsdSysSceneDesc("OpeningToClock", "Opening to Clock", {
             initiallyPausedIfNotUserActivated: true,
+            playPauseAudioContextWithScene: true,
+        }),
+        new OsdSysSceneDesc("OpeningToError", "Opening to Error", {
+            initiallyPausedIfNotUserActivated: true,
+            playPauseAudioContextWithScene: true,
+        }),
+        new OsdSysSceneDesc("OpeningOnly", "Opening Only"),
+        new OsdSysSceneDesc("ErrorOnly", "Error Only"),
+        new OsdSysSceneDesc("ClockOnly", "Clock Only", {
+            initiallyPausedIfNotUserActivated: false,
             playPauseAudioContextWithScene: true,
         }),
     ],
