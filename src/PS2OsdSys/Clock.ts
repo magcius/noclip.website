@@ -1,7 +1,7 @@
 import {BIOSModule, DrawParams, StableStateOps} from "./BIOSModule";
-import {lerp, Mat4Identity, MathConstants, Vec3Zero} from "../MathHelpers";
+import {lerp, MathConstants, Vec3Zero} from "../MathHelpers";
 import IBIOSScene from "./IBIOSScene";
-import {mat4, ReadonlyMat4, ReadonlyVec2, ReadonlyVec3, vec2, vec3, vec4} from "gl-matrix";
+import {mat4, vec2, vec3, vec4} from "gl-matrix";
 import {GfxRenderInstList} from "../gfx/render/GfxRenderInstManager";
 import {assert, nArray} from "../util";
 import {
@@ -15,7 +15,6 @@ import {
     opaqueBlackFullClearRenderPassDescriptor,
     standardFullClearRenderPassDescriptor
 } from "../gfx/helpers/RenderGraphHelpers";
-import {GfxSampler} from "../gfx/platform/GfxPlatformImpl";
 
 const scratchVec: vec3 = vec3.create();
 const scratchMtx: mat4 = mat4.create();
@@ -437,6 +436,28 @@ class RenderPassStateTracker {
     }
 }
 
+// History buffer increased from the original's 50.
+// Aliasing is much more noticeable with higher resolution and potentially higher frame rate.
+const ORB_LINE_HISTORY_LEN = 192;
+
+interface OrbLineHistory {
+    lastFrame: number,
+    translationHistory: vec3[],
+    translationHistoryCur: number,
+    orbLineSegs: vec3[];
+    orbLineColorSegs: vec4[];
+}
+
+function makeOrbLineHistory(): OrbLineHistory {
+    return {
+        lastFrame: -2,
+        translationHistory: [],
+        translationHistoryCur: -1,
+        orbLineSegs: nArray(ORB_LINE_HISTORY_LEN * 2, vec3.create),
+        orbLineColorSegs: nArray(ORB_LINE_HISTORY_LEN * 2, vec4.create)
+    };
+}
+
 interface ClockDrawParams extends DrawParams {
     onscreenStateTracker: RenderPassStateTracker,
     offscreen0StateTracker: RenderPassStateTracker,
@@ -594,7 +615,7 @@ export class ClockModule extends BIOSModule<StableState> {
         this.tickStableState.hourProgressUint16 = this.getCurrentMinutesFloat() * 65536.0 / 60.0;
         this.tickStableState.minuteProgressUnfilteredUint16 = minuteProgressTarget;
 
-        this.tickStableState.orbLocalY = (this.hourProgressFraction * 7.25 + 10.0) * this.orbLocalYScale;
+        this.tickStableState.orbLocalY = (/*this.hourProgressFraction*/1 * 7.25 + 10.0) * this.orbLocalYScale;
         this.hourProgressFraction = ((1 - this.remainingHourFraction_2) - this.hourProgressFraction) * 0.005;
     }
 
@@ -837,6 +858,7 @@ export class ClockModule extends BIOSModule<StableState> {
         }
     }
 
+    private orbLineHistory: OrbLineHistory[] = nArray(NUM_ORBS, makeOrbLineHistory);
     private drawOrb(clockDrawParams: ClockDrawParams, object: OrbRenderObject) {
         mat4.getTranslation(scratchVec, object.block.objMtx);
 
@@ -846,9 +868,58 @@ export class ClockModule extends BIOSModule<StableState> {
         this.biosScene.clockOrbSpriteGeometry.draw(this.biosScene, clockDrawParams.onscreenStateTracker.getInstList(),
             scratchVec, orbColor, [0x80, 0x80, 0x80, 0x80]);
 
+        const orbColorOffscreen: vec4 = orbColor;
+        orbColorOffscreen[3] = 0x80;
+
         clockDrawParams.offscreen0StateTracker.setDebugName("Orb Offscreen");
         this.biosScene.clockOrbSpriteGeometry.draw(this.biosScene, clockDrawParams.offscreen0StateTracker.getInstList(),
-            scratchVec, orbColor, [0xff, 0xff, 0xff, 0x80]);
+            scratchVec, orbColorOffscreen, [0xff, 0xff, 0xff, 0x80]);
+
+        const lineHistory = this.orbLineHistory[object.orbIdx];
+
+        if (lineHistory.lastFrame !== this.drawStableState.frameCounter >>> 0) {
+            lineHistory.lastFrame = this.drawStableState.frameCounter >>> 0;
+
+            // Update line history buffer regulated by 60Hz frames.
+            if (lineHistory.translationHistory.length === 0) {
+                lineHistory.translationHistory = nArray(ORB_LINE_HISTORY_LEN, vec3.create);
+                for (let h = 0; h < ORB_LINE_HISTORY_LEN; ++h) {
+                    vec3.copy(lineHistory.translationHistory[h], scratchVec);
+                }
+                lineHistory.translationHistoryCur = 0;
+            } else {
+                vec3.copy(lineHistory.translationHistory[lineHistory.translationHistoryCur], scratchVec);
+            }
+
+            for (let h = 0; h < ORB_LINE_HISTORY_LEN - 1; ++h) {
+                const rh0 = ORB_LINE_HISTORY_LEN - h - 1;
+                const rh1 = ORB_LINE_HISTORY_LEN - h - 2;
+                const alpha0 = Math.max(0, 128 - rh0 * 2 / 3) / 128;
+                const alpha1 = Math.max(0, 128 - rh1 * 2 / 3) / 128;
+                const sourceIdx = (lineHistory.translationHistoryCur + 1 + h) % ORB_LINE_HISTORY_LEN;
+                const nextSourceIdx = (lineHistory.translationHistoryCur + 2 + h) % ORB_LINE_HISTORY_LEN;
+                const outIdx = h * 2;
+                vec3.copy(lineHistory.orbLineSegs[outIdx], lineHistory.translationHistory[sourceIdx]);
+                vec3.copy(lineHistory.orbLineSegs[outIdx + 1], lineHistory.translationHistory[nextSourceIdx]);
+                lineHistory.orbLineColorSegs[outIdx][0] = orbColor[0] * alpha0 * alpha0 * alpha0 * alpha0 / 128;
+                lineHistory.orbLineColorSegs[outIdx][1] = orbColor[1] * alpha0 * alpha0 / 128;
+                lineHistory.orbLineColorSegs[outIdx][2] = orbColor[2] * alpha0 / 128;
+                lineHistory.orbLineColorSegs[outIdx][3] = alpha0;
+                lineHistory.orbLineColorSegs[outIdx + 1][0] = orbColor[0] * alpha1 * alpha1 * alpha1 * alpha1 / 128;
+                lineHistory.orbLineColorSegs[outIdx + 1][1] = orbColor[1] * alpha1 * alpha1 / 128;
+                lineHistory.orbLineColorSegs[outIdx + 1][2] = orbColor[2] * alpha1 / 128;
+                lineHistory.orbLineColorSegs[outIdx + 1][3] = alpha1;
+            }
+
+            lineHistory.translationHistoryCur = (lineHistory.translationHistoryCur + 1) % ORB_LINE_HISTORY_LEN;
+        } else {
+            // For intermediate frames, use the latest translation on the final segment.
+            const outIdx = (ORB_LINE_HISTORY_LEN - 2) * 2;
+            vec3.copy(lineHistory.orbLineSegs[outIdx + 1], scratchVec);
+        }
+
+        this.biosScene.linesGeometry.draw(this.biosScene, clockDrawParams.onscreenStateTracker.getInstList(), lineHistory.orbLineSegs, lineHistory.orbLineColorSegs);
+        this.biosScene.linesGeometry.draw(this.biosScene, clockDrawParams.offscreen0StateTracker.getInstList(), lineHistory.orbLineSegs, lineHistory.orbLineColorSegs);
     }
 
     private topCrystalInnerMtx: mat4 = mat4.create();

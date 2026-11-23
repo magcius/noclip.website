@@ -74,7 +74,7 @@ void main() {
     float t_CameraNormalDotHighlight = t_ViewDotScale * 10.0 * t_CameraNormalDot * t_CameraNormalDot * t_CameraNormalDot * t_CameraNormalDot;
     if (t_CameraNormalDot > 0.9)
         t_CameraNormalDotHighlight *= (1.0 - cos((1.0 - t_CameraNormalDot) * PI * 10.0)) * 0.5;
-    t_CameraNormalDotHighlight /= 128.0;
+    t_CameraNormalDotHighlight /= 255.0;
 
     float RefractiveBoost = u_Magnification_Refraction_TexScrollStep_RefractiveBoost.w;
     v_RefractiveColorMod = vec3(t_CameraNormalDotHighlight + RefractiveBoost) + u_RefractiveColor_ViewDotScale.rgb;
@@ -167,7 +167,7 @@ void main() {
     vec3 t_PositionView = (t_ViewFromWorld * vec4(t_PositionWorld, 1.0f)).xyz;
     vec3 t_PositionViewNorm = normalize(t_PositionView);
     float t_CameraNormalDot = abs(dot(t_PositionViewNorm, t_NormalView));
-    v_RefTexCoord = ((t_PositionViewNorm + t_NormalView * t_CameraNormalDot * 2.0) + 1.0).xy / vec2(2.0);
+    v_RefTexCoord = ((t_PositionViewNorm + t_NormalView * t_CameraNormalDot * 2.0) + 1.0).xy / vec2(4.0);
 
     float TexScrollStep = u_FlowRGB_TexScrollStep.w;
     v_TexCoordSub = a_TexCoord + vec2((TexScrollStep + a_QuadIdx) / 10.0) + (u_BumpRGB_BumpDir.w != 0.0 ? u_TexSubScrollXY.xy : vec2(0.0));

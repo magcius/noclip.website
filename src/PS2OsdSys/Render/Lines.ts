@@ -39,7 +39,7 @@ layout(location = ${LinesProgram.a_Position}) in vec2 a_Position;
 
 out vec4 v_Color;
 
-#define LINE_THICKNESS 0.002f
+#define LINE_THICKNESS 0.004f
 
 void main() {
     // Super basic screen-space line-segment-as-quad setup.
@@ -49,7 +49,9 @@ void main() {
     mat4 ClipFromWorld = UnpackMatrix(u_ClipFromWorld);
     vec4 Pos0 = vec4(u_LinePos[gl_InstanceID * 2].xyz, 1.0f);
     vec4 Pos1 = vec4(u_LinePos[gl_InstanceID * 2 + 1].xyz, 1.0f);
-    float CameraAspectCorrect = u_LinePos[0].w;
+
+    // Intentionally make lines narrower along the Y axis to emulate the halved pixel aspect ratio.
+    float CameraAspectCorrect = u_LinePos[0].w / 2.0;
 
     vec4 Pos0ClipNDC = ClipFromWorld * Pos0;
     Pos0ClipNDC /= Pos0ClipNDC.w;
