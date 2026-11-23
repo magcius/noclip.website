@@ -94,13 +94,21 @@ void main() {
     vec2 HalfSceneSize = vec2(SceneSize) * 0.5;
     vec2 HalfSceneSize4x3 = vec2(HalfSceneSize.y * 4.0 / 3.0, HalfSceneSize.y);
 
+    vec4 t_FragCoord = gl_FragCoord;
+#if GFX_VIEWPORT_ORIGIN_TL()
+    t_FragCoord.y = float(SceneSize.y) - t_FragCoord.y;
+#endif
+
     // Scene UV calculations performed in fragment shader to avoid interference from perspective correction.
     // WebGL does not have portable noperspective sadly.
     vec2 CubeCenterScreen = v_CubeCenter2D * HalfSceneSize + HalfSceneSize;
-    vec2 RefractOffset = v_ViewNormal2D * HalfSceneSize4x3 * Refraction * gl_FragCoord.w * -4.0;
-    vec2 MagnificationOffset = (gl_FragCoord.xy - CubeCenterScreen) * Magnification;
-    vec2 ScreenCoord = clamp(gl_FragCoord.xy + RefractOffset + MagnificationOffset, vec2(0.0), vec2(SceneSize - ivec2(1)));
+    vec2 RefractOffset = v_ViewNormal2D * HalfSceneSize4x3 * Refraction * t_FragCoord.w * -4.0;
+    vec2 MagnificationOffset = (t_FragCoord.xy - CubeCenterScreen) * Magnification;
+    vec2 ScreenCoord = clamp(t_FragCoord.xy + RefractOffset + MagnificationOffset, vec2(0.0), vec2(SceneSize - ivec2(1)));
     vec2 SampleCenter = (ScreenCoord + 0.5) / vec2(SceneSize);
+#if GFX_VIEWPORT_ORIGIN_TL()
+    SampleCenter.y = 1.0 - SampleCenter.y;
+#endif
     vec3 SceneColor = texture(SAMPLER_2D(u_SceneTexture), SampleCenter).rgb;
     vec3 ModulatedColor = SceneColor * (u_CubeColors.rgb + v_CameraNormalDot * 32.0) * SceneFix / 128.0 / 128.0;
 

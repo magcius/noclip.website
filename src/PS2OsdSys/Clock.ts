@@ -615,7 +615,7 @@ export class ClockModule extends BIOSModule<StableState> {
         this.tickStableState.hourProgressUint16 = this.getCurrentMinutesFloat() * 65536.0 / 60.0;
         this.tickStableState.minuteProgressUnfilteredUint16 = minuteProgressTarget;
 
-        this.tickStableState.orbLocalY = (/*this.hourProgressFraction*/1 * 7.25 + 10.0) * this.orbLocalYScale;
+        this.tickStableState.orbLocalY = (this.hourProgressFraction * 7.25 + 10.0) * this.orbLocalYScale;
         this.hourProgressFraction = ((1 - this.remainingHourFraction_2) - this.hourProgressFraction) * 0.005;
     }
 
