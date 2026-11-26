@@ -3,7 +3,20 @@ import { GfxDevice, GfxTextureUsage, GfxTextureDimension } from "../gfx/platform
 import { GfxFormat } from "../gfx/platform/GfxPlatformFormat";
 import { GfxTexture } from "../gfx/platform/GfxPlatformImpl";
 
-// Credit to "Spyro World Viewer" by Kly_Men_COmpany for the initial parsing and reverse-engineering work
+// temp manual workaround for cor textures in s3 sublevels with "missing" vram data (see TODO notes)
+const S3_SUBLEVEL_INVALID_COR_TEXTURES: Map<number, number[]> = new Map([
+    [122, [3, 4, 5, 6, 77, 78]],
+    [124, [10, 15, 16, 67]],
+    [140, [36, 60, 71, 78]],
+    [156, [0]],
+    [170, [1, 21, 22, 65]]
+]);
+const TEXEL_ALPHA_TRANSPARENT = 0;
+const TEXEL_ALPHA_STP = 128;
+const TEXEL_ALPHA_OPAQUE = 255;
+const turn = (src: Uint32Array, s: number) => remap(src, s, (x, y) => x * s + (s - 1 - y));
+const mirror = (src: Uint32Array, s: number) => remap(src, s, (x, y) => y * s + (s - 1 - x));
+const flip = (src: Uint32Array, s: number) => remap(src, s, (x, y) => (s - 1 - y) * s + x);
 
 interface TextureDefinition {
     x: number;
@@ -27,7 +40,7 @@ export interface SpyroTextureData {
     width: number;
     height: number;
     mips: Uint8Array[];
-    texelClasses: SpyroTexelClass;
+    texelClasses: TexelClass;
 }
 
 export interface SpyroRawTexture extends SpyroTextureData {
@@ -69,9 +82,9 @@ export class SpyroTexture {
     public hasTransparentTexels: boolean;
 
     constructor(device: GfxDevice, data: SpyroTextureData, name: string, public isScrolling: boolean) {
-        this.hasOpaqueTexels = (data.texelClasses & SpyroTexelClass.OPAQUE) !== 0;
-        this.hasStpTexels = (data.texelClasses & SpyroTexelClass.STP) !== 0;
-        this.hasTransparentTexels = (data.texelClasses & SpyroTexelClass.TRANSPARENT) !== 0;
+        this.hasOpaqueTexels = (data.texelClasses & TexelClass.OPAQUE) !== 0;
+        this.hasStpTexels = (data.texelClasses & TexelClass.STP) !== 0;
+        this.hasTransparentTexels = (data.texelClasses & TexelClass.TRANSPARENT) !== 0;
 
         this.gfxTexture = device.createTexture({
             width: data.width, height: data.height,
@@ -94,39 +107,13 @@ export enum SpyroBlendMode {
     QUARTER = 3, // B + F/4
 }
 
-export const enum SpyroTexelClass {
+const enum TexelClass {
     TRANSPARENT = 1 << 0,
     STP = 1 << 1,
     OPAQUE = 1 << 2,
 }
 
-// temp manual workaround for cor textures in s3 sublevels with "missing" vram data (see TODO notes)
-const S3_SUBLEVEL_INVALID_COR_TEXTURES: Map<number, number[]> = new Map([
-    [122, [3, 4, 5, 6, 77, 78]],
-    [124, [10, 15, 16, 67]],
-    [140, [36, 60, 71, 78]],
-    [156, [0]],
-    [170, [1, 21, 22, 65]]
-]);
-const TEXEL_ALPHA_TRANSPARENT = 0;
-const TEXEL_ALPHA_STP = 128;
-const TEXEL_ALPHA_OPAQUE = 255;
-const turn = (src: Uint32Array, s: number) => remap(src, s, (x, y) => x * s + (s - 1 - y));
-const mirror = (src: Uint32Array, s: number) => remap(src, s, (x, y) => y * s + (s - 1 - x));
-const flip = (src: Uint32Array, s: number) => remap(src, s, (x, y) => (s - 1 - y) * s + x);
-
-export function getSpyroTexelClasses(levels: Uint32Array[]): SpyroTexelClass {
-    let classes = 0;
-    for (const level of levels) {
-        for (let i = 0; i < level.length; i++) {
-            const alpha = level[i] >>> 24;
-            classes |= alpha === TEXEL_ALPHA_TRANSPARENT ? SpyroTexelClass.TRANSPARENT : alpha === TEXEL_ALPHA_STP ? SpyroTexelClass.STP : SpyroTexelClass.OPAQUE;
-        }
-    }
-    return classes;
-}
-
-function readTextureDefinition(data: DataView, offset: number, gameNumber: number): TextureDefinition {
+function parseTextureDefinition(data: DataView, offset: number, gameNumber: number): TextureDefinition {
     const flags1 = data.getUint8(offset + 6);
     const flags2 = data.getUint8(offset + 7);
     let bitDepth: 4 | 8 | 15, shiftUnit: number;
@@ -155,8 +142,8 @@ function readTextureDefinition(data: DataView, offset: number, gameNumber: numbe
     };
 }
 
-function readCorners(data: DataView, offset: number, gameNumber: number): TextureDefinition[] {
-    return [0, 1, 2, 3].map((j) => readTextureDefinition(data, offset + j * 8, gameNumber));
+function parseCornerTextureDefinitions(data: DataView, offset: number, gameNumber: number): TextureDefinition[] {
+    return [0, 1, 2, 3].map((i) => parseTextureDefinition(data, offset + i * 8, gameNumber));
 }
 
 function parseSpyroTextureTable(data: DataView, gameNumber: number): TextureHeader[] {
@@ -166,15 +153,19 @@ function parseSpyroTextureTable(data: DataView, gameNumber: number): TextureHead
         // lod-mid header pairs (16 each), followed by groups of spr-cor-sm headers (8 + 32 + 128 each)
         const corStart = 4 + 16 * count;
         for (let i = 0; i < count; i++) {
-            const mid = readTextureDefinition(data, 4 + i * 16 + 8, gameNumber);
-            const cor = readCorners(data, corStart + i * 168 + 8, gameNumber);
-            headers[i] = { mid, cor };
+            headers[i] = {
+                mid: parseTextureDefinition(data, 4 + i * 16 + 8, gameNumber),
+                cor: parseCornerTextureDefinitions(data, corStart + i * 168 + 8, gameNumber)
+            };
         }
     } else {
         // sequential lod-mid-cor headers (8 + 8 + 32 each)
         for (let i = 0; i < count; i++) {
             const offset = 4 + i * 48;
-            headers[i] = { mid: readTextureDefinition(data, offset + 8, gameNumber), cor: readCorners(data, offset + 16, gameNumber) };
+            headers[i] = {
+                mid: parseTextureDefinition(data, offset + 8, gameNumber),
+                cor: parseCornerTextureDefinitions(data, offset + 16, gameNumber)
+            };
         }
     }
     return headers;
@@ -219,14 +210,6 @@ function colorBitsToRGBA(word: number): number {
     const b = (((word >> 10) & 31) * 255 / 31) | 0;
     const a = word === 0x0000 ? TEXEL_ALPHA_TRANSPARENT : ((word >> 15) & 1) ? TEXEL_ALPHA_STP : TEXEL_ALPHA_OPAQUE;
     return (r | (g << 8) | (b << 16) | (a << 24)) >>> 0;
-}
-
-export function getSpyroCLUT(vram: SpyroVRAM, px: number, py: number, n: number): Uint32Array {
-    const clut = new Uint32Array(n);
-    for (let i = 0; i < n; i++) {
-        clut[i] = colorBitsToRGBA(vram.getWordByIndex((py * 512 + px) + i));
-    }
-    return clut;
 }
 
 function decodeTile(vram: SpyroVRAM, tex: TextureDefinition, gameNumber: number): Uint32Array {
@@ -279,6 +262,25 @@ function combineCorners(corners: Uint32Array[], size: number): Uint32Array {
     return combined;
 }
 
+export function getSpyroTexelClass(levels: Uint32Array[]): TexelClass {
+    let classes = 0;
+    for (const level of levels) {
+        for (let i = 0; i < level.length; i++) {
+            const alpha = level[i] >>> 24;
+            classes |= alpha === TEXEL_ALPHA_TRANSPARENT ? TexelClass.TRANSPARENT : alpha === TEXEL_ALPHA_STP ? TexelClass.STP : TexelClass.OPAQUE;
+        }
+    }
+    return classes;
+}
+
+export function getSpyroCLUT(vram: SpyroVRAM, px: number, py: number, n: number): Uint32Array {
+    const clut = new Uint32Array(n);
+    for (let i = 0; i < n; i++) {
+        clut[i] = colorBitsToRGBA(vram.getWordByIndex((py * 512 + px) + i));
+    }
+    return clut;
+}
+
 export function buildSpyroRawTextures(vram: SpyroVRAM, textureTable: DataView, gameNumber: number, levelId: number, subLevelId: number): SpyroRawTexture[] {
     const invalidCOR = (gameNumber === 3 && subLevelId > 0) ? S3_SUBLEVEL_INVALID_COR_TEXTURES.get(levelId) ?? [] : [];
     return parseSpyroTextureTable(textureTable, gameNumber).map(({ mid, cor }, i) => {
@@ -288,10 +290,10 @@ export function buildSpyroRawTextures(vram: SpyroVRAM, textureTable: DataView, g
         }
         mips.push(decodeTile(vram, mid, gameNumber));
 
-        const texelClasses = getSpyroTexelClasses(mips);
+        const texelClasses = getSpyroTexelClass(mips);
         if (gameNumber === 1) {
             // unknown s1 semi-transparency bits, but semi-transparent textures always contain STP texels
-            mid.semiTransparent = (texelClasses & SpyroTexelClass.STP) !== 0;
+            mid.semiTransparent = (texelClasses & TexelClass.STP) !== 0;
         }
         const size = Math.sqrt(mips[0].length);
         return { mid, width: size, height: size, mips: mips.map((mip) => new Uint8Array(mip.buffer)), texelClasses };

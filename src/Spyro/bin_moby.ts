@@ -1,8 +1,29 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { readSpyroColors } from "./bin";
-import { getSpyroCLUT, getSpyroTexelClasses, SpyroBlendMode, SpyroTextureData, SpyroVRAM } from "./texture";
+import { readSpyroColors, SPYRO_POSITION_SCALE } from "./bin";
+import { getSpyroCLUT, getSpyroTexelClass, SpyroBlendMode, SpyroTextureData, SpyroVRAM } from "./texture";
 
-// Credit to https://github.com/TheMobyCollective/spyro-1 for most of the moby data structures
+export const SPYRO_MOBY_ATTR_STRIDE = 12;
+const MOBY_INSTANCE_SIZE = 88;
+const METAL_TILE_SIZE = 128;
+const MODEL_SLOT_COUNT = 64;
+const ATLAS_MIN_WIDTH = 256;
+const FACE_HIDDEN = 8;
+const ANIM_TRIANGLES = [[0, 2, 1]];
+const ANIM_QUADS = [[0, 1, 2], [3, 2, 1]];
+const SPRITE_QUADS = [[0, 2, 3], [0, 3, 1]];
+const SPRITE_CORNERS = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
+const SIMPLE_TRIANGLES = [[0, 2, 1]];
+const SIMPLE_QUADS = [[0, 2, 1], [1, 2, 3]];
+const SIMPLE_LIGHT = [0.35, -0.8, -0.5];
+const SIMPLE_LIGHT_LENGTH = 1.0062305898749055;
+const SIMPLE_GREY = [128, 128, 128];
+const GEM_COLORS: Record<number, number[][]> = {
+    83: [[80, 0, 0], [255, 0, 0]], // red
+    84: [[0, 80, 0], [0, 255, 0]], // green
+    85: [[0, 0, 80], [0, 0, 255]], // blue
+    86: [[80, 80, 0], [255, 255, 0]], // yellow
+    87: [[80, 0, 80], [255, 0, 255]] // magenta
+};
 
 export interface SpyroMobyInstance {
     x: number;
@@ -19,7 +40,7 @@ export interface SpyroMobyInstance {
 
 export interface SpyroMobyFrame {
     positionIndex: number;
-    attributeIndex: number;
+    variantIndex: number;
 }
 
 export interface SpyroMobyAnimation {
@@ -39,7 +60,7 @@ export interface SpyroMobyDrawGroup {
     count: number;
 }
 
-export interface SpyroMobyVariant {
+interface MobyVariant {
     attributes: Uint8Array;
     groups: SpyroMobyDrawGroup[];
 }
@@ -48,7 +69,7 @@ export interface SpyroMobyMesh {
     cornerCount: number;
     indices: number[];
     positions: Float32Array[];
-    variants: SpyroMobyVariant[];
+    variants: MobyVariant[];
 }
 
 export interface SpyroMobyModel {
@@ -120,113 +141,9 @@ interface DrawGroup {
     indices: number[];
 }
 
-export const SPYRO_MOBY_ATTR_STRIDE = 12;
-
-const MOBY_INSTANCE_SIZE = 88;
-const METAL_TILE_SIZE = 128;
-const MODEL_SLOT_COUNT = 64;
-const ATLAS_MIN_WIDTH = 256;
-const FACE_HIDDEN = 8;
-const ANIM_TRIANGLES = [[0, 2, 1]];
-const ANIM_QUADS = [[0, 1, 2], [3, 2, 1]];
-const SPRITE_QUADS = [[0, 2, 3], [0, 3, 1]];
-const SPRITE_CORNERS = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
-const SIMPLE_TRIANGLES = [[0, 2, 1]];
-const SIMPLE_QUADS = [[0, 2, 1], [1, 2, 3]];
-const SIMPLE_LIGHT = [0.35, -0.8, -0.5];
-const SIMPLE_LIGHT_LENGTH = getLength(SIMPLE_LIGHT);
-const SIMPLE_GREY = [128, 128, 128];
-const GEM_COLORS: Record<number, number[][]> = {
-    83: [[80, 0, 0], [255, 0, 0]],
-    84: [[0, 80, 0], [0, 255, 0]],
-    85: [[0, 0, 80], [0, 0, 255]],
-    86: [[80, 80, 0], [255, 255, 0]],
-    87: [[80, 0, 80], [255, 0, 255]]
-};
-
-function signExtend(value: number, bits: number): number {
+function signExtend32(value: number, bits: number): number {
     const shift = 32 - bits;
     return (value << shift) >> shift;
-}
-
-function getLength(v: number[]): number {
-    return Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-}
-
-function getLightFactor(normal: number[]): number {
-    const dot = normal[0] * SIMPLE_LIGHT[0] + normal[1] * SIMPLE_LIGHT[1] + normal[2] * SIMPLE_LIGHT[2];
-    return Math.max(0, dot / (getLength(normal) || 1) / SIMPLE_LIGHT_LENGTH);
-}
-
-function parseAnimationHeader(data: DataView, offset: number): AnimationHeader {
-    return {
-        frameCount: data.getUint16(offset, true),
-        colorCount: data.getUint16(offset + 2, true),
-        isSpyroAnimation: data.getUint8(offset + 4) !== 0,
-        scale: data.getUint8(offset + 5),
-        shortShift: data.getUint8(offset + 6) + 1,
-        vertexCount: data.getUint8(offset + 8),
-        progressPerTick: data.getUint8(offset + 12),
-        faces: data.getUint32(offset + 20, true),
-        colors: data.getUint32(offset + 24, true)
-    };
-}
-
-function parseAnimationFrames(data: DataView, offset: number, count: number): AnimationFrame[] {
-    const frames: AnimationFrame[] = Array(count);
-    for (let i = 0; i < count; i++, offset += 8) {
-        frames[i] = {
-            vertexOffset: data.getUint32(offset, true) & 0x1FFFFF,
-            patchOffset: data.getUint16(offset + 4, true),
-            longCount: data.getUint8(offset + 7)
-        };
-    }
-    return frames;
-}
-
-function decodeVertices(data: DataView, base: number, header: AnimationHeader, frame: AnimationFrame): number[][] {
-    let longOffset = base + frame.vertexOffset;
-    let shortOffset = longOffset + frame.longCount * 4;
-    const vertices: number[][] = Array(header.vertexCount);
-    let useShort = false;
-    let x = 0, y = 0, z = 0;
-    for (let i = 0; i < header.vertexCount; i++) {
-        if (useShort) {
-            const h = data.getUint16(shortOffset, true);
-            shortOffset += 2;
-            z += signExtend(h >> 11, 5) << header.shortShift;
-            x -= signExtend(h >> 6, 5) << header.shortShift;
-            y -= signExtend(h >> 1, 5) << header.shortShift;
-            useShort = (h & 1) !== 0;
-        } else {
-            const w = data.getUint32(longOffset, true);
-            longOffset += 4;
-            z = signExtend(w >>> 21, 11);
-            x = signExtend(w >>> 11, 11);
-            y = signExtend(w, 12) * 2;
-            useShort = (w & 1) !== 0;
-        }
-        vertices[i] = [x, -y, -z];
-    }
-    return vertices;
-}
-
-function parseFaceList(data: DataView, offset: number): Uint8Array {
-    const size = data.getUint32(offset, true) + 4;
-    return new Uint8Array(data.buffer, data.byteOffset + offset, size).slice();
-}
-
-function applyPatches(faceList: Uint8Array, data: DataView, offset: number): Uint8Array {
-    const patched = faceList.slice();
-    while (true) {
-        const header = data.getUint32(offset, true);
-        const size = ((header >>> 24) & 0x7F) * 4;
-        patched.set(new Uint8Array(data.buffer, data.byteOffset + offset + 4, size), header & 0xFFFF);
-        offset += 4 + size;
-        if (header === 0 || header >= 0x80000000) {
-            return patched;
-        }
-    }
 }
 
 function walkFaces(faceList: Uint8Array): Face[] {
@@ -324,37 +241,6 @@ function buildAtlas(textures: FaceTexture[]): TextureAtlas | null {
     return { width, height: y + rowHeight, regions };
 }
 
-function decodeAtlasRegion(vram: SpyroVRAM, region: TextureAtlasRegion): Uint32Array {
-    const pageX = (region.tpage & 15) * 64 - 512;
-    const pageY = ((region.tpage >> 4) & 1) * 256;
-    const clut = getSpyroCLUT(vram, (region.clut & 31) * 16, region.clut >> 6, 16);
-    const width = region.x1 - region.x0 + 1;
-    const height = region.y1 - region.y0 + 1;
-    const texels = new Uint32Array(width * height);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const u = region.x0 + x;
-            const word = vram.getWord(pageX + (u >> 2), pageY + region.y0 + y);
-            texels[y * width + x] = clut[(word >> ((u & 3) * 4)) & 15];
-        }
-    }
-    return texels;
-}
-
-function decodeAtlas(vram: SpyroVRAM, atlas: TextureAtlas): SpyroTextureData {
-    const texels = new Uint32Array(atlas.width * atlas.height);
-    const regionTexels: Uint32Array[] = [];
-    for (const region of atlas.regions.values()) {
-        const decoded = decodeAtlasRegion(vram, region);
-        const regionWidth = region.x1 - region.x0 + 1;
-        for (let y = 0; y <= region.y1 - region.y0; y++) {
-            texels.set(decoded.subarray(y * regionWidth, (y + 1) * regionWidth), (region.atlasY + y) * atlas.width + region.atlasX);
-        }
-        regionTexels.push(decoded);
-    }
-    return { width: atlas.width, height: atlas.height, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClasses(regionTexels) };
-}
-
 function addTriangles(group: DrawGroup, start: number, triangles: number[][], reversed: boolean): void {
     for (const [a, b, c] of triangles) {
         if (reversed) {
@@ -398,7 +284,7 @@ class MeshBuilder {
 
     constructor(private data: DataView, private base: number, header: AnimationHeader) {
         this.colors = readSpyroColors(data, base + header.colors, header.colorCount);
-        this.faceList = parseFaceList(data, base + header.faces);
+        this.faceList = new Uint8Array(data.buffer, data.byteOffset + base + header.faces, data.getUint32(base + header.faces, true) + 4).slice();
         this.faces = walkFaces(this.faceList);
         for (const face of this.faces) {
             this.cornerStarts.push(this.cornerCount);
@@ -411,19 +297,56 @@ class MeshBuilder {
         let positionIndex = this.positionKeys.get(positionKey);
         if (positionIndex === undefined) {
             positionIndex = this.positions.length;
-            this.positions.push(this.buildPositions(decodeVertices(this.data, this.base, header, frame)));
+            let longOffset = this.base + frame.vertexOffset;
+            let shortOffset = longOffset + frame.longCount * 4;
+            const vertices: number[][] = Array(header.vertexCount);
+            let useShort = false;
+            let x = 0, y = 0, z = 0;
+            for (let i = 0; i < header.vertexCount; i++) {
+                if (useShort) {
+                    const h = this.data.getUint16(shortOffset, true);
+                    shortOffset += 2;
+                    z += signExtend32(h >> 11, 5) << header.shortShift;
+                    x -= signExtend32(h >> 6, 5) << header.shortShift;
+                    y -= signExtend32(h >> 1, 5) << header.shortShift;
+                    useShort = (h & 1) !== 0;
+                } else {
+                    const w = this.data.getUint32(longOffset, true);
+                    longOffset += 4;
+                    z = signExtend32(w >>> 21, 11);
+                    x = signExtend32(w >>> 11, 11);
+                    y = signExtend32(w, 12) * 2;
+                    useShort = (w & 1) !== 0;
+                }
+                vertices[i] = [x, -y, -z];
+            }
+            this.positions.push(this.buildPositions(vertices));
             this.positionKeys.set(positionKey, positionIndex);
         }
 
-        let attributeIndex = this.variantKeys.get(frame.patchOffset);
-        if (attributeIndex === undefined) {
-            attributeIndex = this.variantFaces.length;
-            const faceList = frame.patchOffset === 0 ? this.faceList : applyPatches(this.faceList, this.data, this.base + frame.patchOffset * 4);
+        let variantIndex = this.variantKeys.get(frame.patchOffset);
+        if (variantIndex === undefined) {
+            variantIndex = this.variantFaces.length;
+            let faceList = this.faceList;
+            if (frame.patchOffset !== 0) {
+                let offset = this.base + frame.patchOffset * 4;
+                const patched = this.faceList.slice();
+                while (true) {
+                    const header = this.data.getUint32(offset, true);
+                    const size = ((header >>> 24) & 0x7F) * 4;
+                    patched.set(new Uint8Array(this.data.buffer, this.data.byteOffset + offset + 4, size), header & 0xFFFF);
+                    offset += 4 + size;
+                    if (header === 0 || header >= 0x80000000) {
+                        faceList = patched;
+                        break;
+                    }
+                }
+            }
             this.variantFaces.push(walkFaces(faceList));
-            this.variantKeys.set(frame.patchOffset, attributeIndex);
+            this.variantKeys.set(frame.patchOffset, variantIndex);
         }
 
-        return { positionIndex, attributeIndex };
+        return { positionIndex, variantIndex };
     }
 
     private buildPositions(vertices: number[][]): Float32Array {
@@ -482,21 +405,31 @@ class MeshBuilder {
     }
 }
 
-function parseAnimatedModel(data: DataView, offset: number, classId: number, vram: SpyroVRAM): SpyroMobyModel {
-    const animCount = data.getInt32(offset, true);
+function readAnimatedModel(data: DataView, offset: number, classId: number, vram: SpyroVRAM): SpyroMobyModel {
+    const animationCount = data.getInt32(offset, true);
     const base = offset + data.getUint32(offset + 52, true);
     const meshKeys = new Map<string, number>();
     const builders: MeshBuilder[] = [];
-    const anims: (SpyroMobyAnimation | null)[] = [];
-    for (let i = 0; i < animCount; i++) {
-        const animOffset = data.getUint32(offset + 56 + i * 4, true);
-        if (animOffset === 0xFFFFFFFF) {
-            anims.push(null);
+    const animations: (SpyroMobyAnimation | null)[] = [];
+    for (let i = 0; i < animationCount; i++) {
+        const animationOffset = data.getUint32(offset + 56 + i * 4, true);
+        if (animationOffset === 4294967295) {
+            animations.push(null);
             continue;
         }
-        const header = parseAnimationHeader(data, offset + animOffset);
+        const header = {
+            frameCount: data.getUint16(offset + animationOffset, true),
+            colorCount: data.getUint16(offset + animationOffset + 2, true),
+            isSpyroAnimation: data.getUint8(offset + animationOffset + 4) !== 0,
+            scale: data.getUint8(offset + animationOffset + 5),
+            shortShift: data.getUint8(offset + animationOffset + 6) + 1,
+            vertexCount: data.getUint8(offset + animationOffset + 8),
+            progressPerTick: data.getUint8(offset + animationOffset + 12),
+            faces: data.getUint32(offset + animationOffset + 20, true),
+            colors: data.getUint32(offset + animationOffset + 24, true)
+        };
         if (header.isSpyroAnimation) {
-            anims.push(null);
+            animations.push(null);
             continue;
         }
         const meshKey = `${header.faces}_${header.colors}_${header.vertexCount}`;
@@ -507,8 +440,19 @@ function parseAnimatedModel(data: DataView, offset: number, classId: number, vra
             meshKeys.set(meshKey, meshIndex);
         }
         const builder = builders[meshIndex];
-        const frames = parseAnimationFrames(data, offset + animOffset + 36, header.frameCount).map((frame) => builder.addFrame(header, frame));
-        anims.push({ meshIndex, scale: (1 << header.scale) / 16, progressPerTick: header.progressPerTick || 32, frames });
+        const frames: AnimationFrame[] = Array(header.frameCount);
+        let frameOffset = offset + animationOffset + 36;
+        for (let i = 0; i < header.frameCount; i++, frameOffset += 8) {
+            frames[i] = {
+                vertexOffset: data.getUint32(frameOffset, true) & 2097151,
+                patchOffset: data.getUint16(frameOffset + 4, true),
+                longCount: data.getUint8(frameOffset + 7)
+            };
+        }
+        animations.push({
+            meshIndex, scale: (1 << header.scale) / 16, progressPerTick: header.progressPerTick || 32,
+            frames: frames.map((f) => builder.addFrame(header, f))
+        });
     }
 
     const textures: FaceTexture[] = [];
@@ -522,18 +466,42 @@ function parseAnimatedModel(data: DataView, offset: number, classId: number, vra
             }
         }
     }
-    const atlas = buildAtlas(textures);
 
-    return {
-        classId,
-        meshes: builders.map((builder) => builder.build(atlas)),
-        animations: anims,
-        texture: atlas !== null ? decodeAtlas(vram, atlas) : null
-    };
+    let texture = null;
+    const atlas = buildAtlas(textures);
+    if (atlas !== null) {
+        const texels = new Uint32Array(atlas.width * atlas.height);
+        const regionTexels: Uint32Array[] = [];
+        for (const region of atlas.regions.values()) {
+            const pageX = (region.tpage & 15) * 64 - 512;
+            const pageY = ((region.tpage >> 4) & 1) * 256;
+            const clut = getSpyroCLUT(vram, (region.clut & 31) * 16, region.clut >> 6, 16);
+            const width = region.x1 - region.x0 + 1;
+            const height = region.y1 - region.y0 + 1;
+            const decoded = new Uint32Array(width * height);
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const u = region.x0 + x;
+                    const word = vram.getWord(pageX + (u >> 2), pageY + region.y0 + y);
+                    decoded[y * width + x] = clut[(word >> ((u & 3) * 4)) & 15];
+                }
+            }
+            const regionWidth = region.x1 - region.x0 + 1;
+            for (let y = 0; y <= region.y1 - region.y0; y++) {
+                texels.set(decoded.subarray(y * regionWidth, (y + 1) * regionWidth), (region.atlasY + y) * atlas.width + region.atlasX);
+            }
+            regionTexels.push(decoded);
+        }
+        texture = { width: atlas.width, height: atlas.height, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClass(regionTexels) };
+    }
+
+    return { classId, meshes: builders.map((builder) => builder.build(atlas)), animations, texture };
 }
 
-function getSimpleFaceColor(normal: number[], gemColors: number[][] | undefined, specular: boolean): number[] {
-    const light = getLightFactor(normal);
+function computeSimpleFaceColor(normal: number[], gemColors: number[][] | undefined, specular: boolean): number[] {
+    const dot = normal[0] * SIMPLE_LIGHT[0] + normal[1] * SIMPLE_LIGHT[1] + normal[2] * SIMPLE_LIGHT[2];
+    const length = Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+    const light = Math.max(0, dot / (length || 1) / SIMPLE_LIGHT_LENGTH);
     if (specular && gemColors !== undefined) {
         const [dark, bright] = gemColors;
         return [0, 1, 2].map((i) => Math.min(255, Math.floor(dark[i] + bright[i] * light)));
@@ -541,12 +509,12 @@ function getSimpleFaceColor(normal: number[], gemColors: number[][] | undefined,
     return SIMPLE_GREY.map((c) => Math.min(255, Math.floor(c * (0.45 + 0.9 * light))));
 }
 
-function parseSimpleModel(data: DataView, offset: number, classId: number): SpyroMobyModel {
+function readSimpleModel(data: DataView, offset: number, classId: number): SpyroMobyModel {
     const vertexCount = data.getUint8(offset);
     const faceCount = data.getUint8(offset + 1);
-    const vertexOffset = offset + (data.getUint32(offset + 4, true) & 0x7FFFFFFF);
-    const colorOffset = offset + (data.getUint32(offset + 8, true) & 0x7FFFFFFF);
-    let faceOffset = offset + (data.getUint32(offset + 12, true) & 0x7FFFFFFF);
+    const vertexOffset = offset + (data.getUint32(offset + 4, true) & 2147483647);
+    const colorOffset = offset + (data.getUint32(offset + 8, true) & 2147483647);
+    let faceOffset = offset + (data.getUint32(offset + 12, true) & 2147483647);
     const isVertexLit = vertexOffset !== offset + 16;
     const colors = readSpyroColors(data, colorOffset, (faceOffset - colorOffset) / 4);
     const gemColors = GEM_COLORS[classId];
@@ -556,7 +524,7 @@ function parseSimpleModel(data: DataView, offset: number, classId: number): Spyr
     for (let i = 0; i < vertexCount; i++) {
         const o = vertexOffset + i * 3;
         const w = data.getUint8(o) | (data.getUint8(o + 1) << 8) | (data.getUint8(o + 2) << 16);
-        vertices[i] = [signExtend(w >> 7, 9), -signExtend(w >> 15, 9), -signExtend(w, 8) * 2];
+        vertices[i] = [signExtend32(w >> 7, 9), -signExtend32(w >> 15, 9), -signExtend32(w, 8) * 2];
     }
 
     // faces (8)
@@ -566,15 +534,15 @@ function parseSimpleModel(data: DataView, offset: number, classId: number): Spyr
     for (let i = 0; i < faceCount; i++, faceOffset += 8) {
         const w0 = data.getUint32(faceOffset, true);
         const w1 = data.getUint32(faceOffset + 4, true);
-        const v = [23, 16, 9, 2].map((s) => (w0 >>> s) & 0x7F);
+        const v = [23, 16, 9, 2].map((s) => (w0 >>> s) & 127);
         let c: number[][];
         if ((w0 & 1) !== 0) {
-            const normal = [signExtend(w1 >>> 16, 8), signExtend(w1 >>> 8, 8), signExtend(w1 >>> 24, 8)];
-            c = Array(4).fill(getSimpleFaceColor(normal, gemColors, (w0 & 2) !== 0));
+            const normal = [signExtend32(w1 >>> 16, 8), signExtend32(w1 >>> 8, 8), signExtend32(w1 >>> 24, 8)];
+            c = Array(4).fill(computeSimpleFaceColor(normal, gemColors, (w0 & 2) !== 0));
         } else if (isVertexLit) {
-            c = Array(4).fill(SIMPLE_GREY);
+            c = [SIMPLE_GREY, SIMPLE_GREY, SIMPLE_GREY, SIMPLE_GREY];
         } else {
-            c = [23, 16, 9, 2].map((s) => colors[(w1 >>> s) & 0x7F]);
+            c = [23, 16, 9, 2].map((s) => colors[(w1 >>> s) & 127]);
         }
         const isTriangle = v[2] === v[3];
         const start = positions.length / 3;
@@ -588,11 +556,11 @@ function parseSimpleModel(data: DataView, offset: number, classId: number): Spyr
     const indices: number[] = [];
     const groups = flattenGroups(indices, new Map([["", group]]));
     const mesh = { cornerCount: positions.length / 3, indices, positions: [new Float32Array(positions)], variants: [{ attributes: new Uint8Array(attributes), groups }] };
-    const anim = { meshIndex: 0, scale: 2 / 16, progressPerTick: 32, frames: [{ positionIndex: 0, attributeIndex: 0 }] };
-    return { classId, meshes: [mesh], animations: [anim], texture: null };
+    const animation = { meshIndex: 0, scale: 2 / 16, progressPerTick: 32, frames: [{ positionIndex: 0, variantIndex: 0 }] };
+    return { classId, meshes: [mesh], animations: [animation], texture: null };
 }
 
-export function parseSpyroMobyModels(file: ArrayBufferSlice, vram: SpyroVRAM): Map<number, SpyroMobyModel> {
+export function buildSpyroMobyModels(file: ArrayBufferSlice, vram: SpyroVRAM): Map<number, SpyroMobyModel> {
     const data = file.createDataView();
     const models = new Map<number, SpyroMobyModel>();
     for (let i = 0; i < MODEL_SLOT_COUNT; i++) {
@@ -605,16 +573,16 @@ export function parseSpyroMobyModels(file: ArrayBufferSlice, vram: SpyroVRAM): M
         }
         const classId = data.getUint16(336 + i * 2, true);
         if (data.getInt32(offset, true) < 0) {
-            models.set(classId, parseSimpleModel(data, offset, classId));
+            models.set(classId, readSimpleModel(data, offset, classId));
         } else {
-            models.set(classId, parseAnimatedModel(data, offset, classId, vram));
+            models.set(classId, readAnimatedModel(data, offset, classId, vram));
         }
     }
     return models;
 }
 
-export function parseSpyroSharedMobyModels(file: ArrayBufferSlice): Map<number, SpyroMobyModel> {
-    const data = file.createDataView();
+export function buildSpyroSharedMobyModels(sharedFile: ArrayBufferSlice): Map<number, SpyroMobyModel> {
+    const data = sharedFile.createDataView();
     const models = new Map<number, SpyroMobyModel>();
     for (let i = 0; i < MODEL_SLOT_COUNT; i++) {
         const offset = data.getUint32(4 + i * 8, true);
@@ -623,7 +591,7 @@ export function parseSpyroSharedMobyModels(file: ArrayBufferSlice): Map<number, 
         }
         const classId = data.getUint32(8 + i * 8, true);
         if (data.getInt32(offset, true) < 0) {
-            models.set(classId, parseSimpleModel(data, offset, classId));
+            models.set(classId, readSimpleModel(data, offset, classId));
         }
     }
     return models;
@@ -646,10 +614,10 @@ export function parseSpyroMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM):
             texels[v * METAL_TILE_SIZE + u] = clut[(vram.getWord(pageX + (u >> 1), pageY + v) >> ((u & 1) * 8)) & 255];
         }
     }
-    return { width: METAL_TILE_SIZE, height: METAL_TILE_SIZE, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClasses([texels]) };
+    return { width: METAL_TILE_SIZE, height: METAL_TILE_SIZE, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClass([texels]) };
 }
 
-export function parseSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: number): SpyroMobyInstance[] {
+export function buildSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: number): SpyroMobyInstance[] {
     if (data.byteLength < 92) {
         return [];
     }
@@ -659,9 +627,9 @@ export function parseSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: numb
     const instances: SpyroMobyInstance[] = Array(count);
     for (let i = 0, offs = 4; i < count; i++, offs += MOBY_INSTANCE_SIZE) {
         instances[i] = {
-            x: view.getUint32(offs + 12, true),
-            y: view.getUint32(offs + 16, true),
-            z: view.getUint32(offs + 20, true),
+            x: view.getUint32(offs + 12, true) * SPYRO_POSITION_SCALE,
+            y: view.getUint32(offs + 16, true) * SPYRO_POSITION_SCALE,
+            z: view.getUint32(offs + 20, true) * SPYRO_POSITION_SCALE,
             yaw: view.getInt8(offs + 70),
             classId: gameNumber === 1 ? view.getInt16(offs + 54, true) : view.getUint8(offs + 54),
             animation: view.getUint8(offs + 60),
