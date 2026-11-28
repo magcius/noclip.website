@@ -11,8 +11,8 @@ import { GfxRenderInst, GfxRenderInstManager } from "../gfx/render/GfxRenderInst
 import { getMatrixAxisX, getMatrixAxisY, getMatrixAxisZ, getMatrixTranslation, transformVec3Mat4w0 } from "../MathHelpers";
 import { ViewerRenderInput } from "../viewer";
 import { SpyroMobyAnimation, SPYRO_MOBY_ATTR_STRIDE, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel, SpyroShinyMode } from "./bin_moby";
-import { createSpyroIndexBuffer, fillSpyroSceneParams, getSpyroIndexFormat, makeSpyroDrawPass, submitSpyroDrawPass, translateSpyroPositionToNoclip, SpyroDrawPass } from "./render";
-import { getSpyroShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
+import { createIndexBuffer, fillSceneParams, makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroDrawPass } from "./render";
+import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
 import { SpyroBlendMode, SpyroTexture, SpyroTextureData } from "./texture";
 
 const BINDING_LAYOUTS: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 3, numSamplers: 1 }];
@@ -59,8 +59,8 @@ class MobyMeshBuffers {
         mesh.variants.forEach((v, i) => attributes.set(v.attributes, i * mesh.cornerCount * SPYRO_MOBY_ATTR_STRIDE));
         this.attributeBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, attributes.buffer);
 
-        const indexBufferFormat = getSpyroIndexFormat(mesh.cornerCount);
-        this.indexBuffer = createSpyroIndexBuffer(device, mesh.indices, indexBufferFormat);
+        const indexBufferFormat = mesh.cornerCount <= 0x10000 ? GfxFormat.U16_R : GfxFormat.U32_R;
+        this.indexBuffer = createIndexBuffer(device, mesh.indices, indexBufferFormat);
 
         this.inputLayout = cache.createInputLayout({
             vertexAttributeDescriptors: [
@@ -163,10 +163,10 @@ class MobyModelRenderer {
         const isOpaque = group.blendMode === SpyroBlendMode.OPAQUE;
         const passes: SpyroDrawPass[] = [];
         if (isOpaque || texture.hasOpaqueTexels) {
-            passes.push(this.makePass(shinyFlags | getSpyroShaderFlags(texture, group.blendMode, false, false), samplers, group, megaState));
+            passes.push(this.makePass(shinyFlags | getShaderFlags(texture, group.blendMode, false, false), samplers, group, megaState));
         }
         if (!isOpaque && texture.hasStpTexels) {
-            passes.push(this.makePass(shinyFlags | getSpyroShaderFlags(texture, group.blendMode, true, false), samplers, group, megaStateBlend[group.blendMode]));
+            passes.push(this.makePass(shinyFlags | getShaderFlags(texture, group.blendMode, true, false), samplers, group, megaStateBlend[group.blendMode]));
         }
         return passes;
     }
@@ -176,7 +176,7 @@ class MobyModelRenderer {
         if (group.sprite) {
             flags |= SpyroShaderFlags.SPRITE;
         }
-        return makeSpyroDrawPass(this.cache, flags, samplerBindings, megaState, group.count, group.offset);
+        return makeDrawPass(this.cache, flags, samplerBindings, megaState, group.count, group.offset);
     }
 
     public destroy(device: GfxDevice): void {
@@ -199,8 +199,8 @@ export class SpyroMobyRenderer {
     private cameraPos = vec3.create();
     private cameraYaw = 0;
 
-    constructor(cache: GfxRenderCache, instances: SpyroMobyInstance[], levelModels: Map<number, SpyroMobyModel>, sharedModels: Map<number, SpyroMobyModel>, metalTexture: SpyroTextureData | null,
-                sampler: GfxSamplerDescriptor, megaStateBlend: Partial<GfxMegaStateDescriptor>[]) {
+    constructor(cache: GfxRenderCache, instances: SpyroMobyInstance[], levelModels: Map<number, SpyroMobyModel>, sharedModels: Map<number, SpyroMobyModel>,
+        metalTexture: SpyroTextureData | null, sampler: GfxSamplerDescriptor, megaStateBlend: Partial<GfxMegaStateDescriptor>[]) {
         const gfxSampler = cache.createSampler(sampler);
         const megaStateOpaqueBlend = megaStateBlend.map((megaState) => ({ ...megaState, ...MEGA_STATE_OPAQUE }));
         const megaStateSpriteBlend = megaStateBlend.map((megaState) => ({ ...megaState, ...MEGA_STATE_SPRITE }));
@@ -211,8 +211,9 @@ export class SpyroMobyRenderer {
         }
         for (const instance of instances) {
             const model = levelModels.get(instance.classId) ?? sharedModels.get(instance.classId);
-            const anim = model?.animations[instance.animation];
-            if (model === undefined || anim === undefined || anim === null || anim.frames.length === 0) {
+            const animation = model?.animations[instance.animation];
+            if (model === undefined || animation === undefined || animation === null || animation.frames.length === 0) {
+                // console.warn(`Moby instance couldn't find model or animation: ${instance}`);
                 continue;
             }
 
@@ -225,32 +226,33 @@ export class SpyroMobyRenderer {
                 }
             }
 
-            const buffers = renderer.meshes[anim.meshIndex];
+            const buffers = renderer.meshes[animation.meshIndex];
             if (buffers === null) {
                 continue;
             }
 
-            const position = translateSpyroPositionToNoclip(vec3.create(), [instance.x, instance.y, instance.z]);
+            const position = translatePositionToNoclip(vec3.create(), [instance.x, instance.y, instance.z]);
             const modelMatrix = mat4.fromTranslation(mat4.create(), position);
             const [roll, pitch, yaw] = instance.rotation;
             mat4.rotateY(modelMatrix, modelMatrix, (yaw - 64) / 256 * Math.PI * 2);
             mat4.rotateX(modelMatrix, modelMatrix, pitch / 256 * Math.PI * 2);
             mat4.rotateZ(modelMatrix, modelMatrix, -roll / 256 * Math.PI * 2);
-            mat4.scale(modelMatrix, modelMatrix, [anim.scale, anim.scale, anim.scale]);
+            mat4.scale(modelMatrix, modelMatrix, [animation.scale, animation.scale, animation.scale]);
             const bounds = new AABB();
-            bounds.transform(renderer.bounds[anim.meshIndex], modelMatrix);
+            bounds.transform(renderer.bounds[animation.meshIndex], modelMatrix);
             const shiny = instance.shiny;
             const shinyMode = shiny.mode >= SpyroShinyMode.METAL && metalTexture === null ? SpyroShinyMode.NONE : shiny.mode;
             const [r, g, b] = shiny.base;
             const [hr, hg, hb, knee] = shiny.high;
             const shinyBase = vec4.fromValues(r / 255, g / 255, b / 255, 0);
             const shinyHigh = vec4.fromValues(hr / 255, hg / 255, hb / 255, knee / 255);
-            const startTime = anim.frames[instance.frame % anim.frames.length].start;
-            this.draws.push({ buffers, passes: renderer.getPasses(shinyMode)[anim.meshIndex], shinyMode, shinyBase, shinyHigh, shinyLight: shiny.light, metalPhase: shiny.phase, animation: anim, startTime, modelMatrix, position, bounds });
+            const startTime = animation.frames[instance.frame % animation.frames.length].start;
+            this.draws.push({ buffers, passes: renderer.getPasses(shinyMode)[animation.meshIndex], shinyMode, shinyBase, shinyHigh, shinyLight: shiny.light,
+                metalPhase: shiny.phase, animation: animation, startTime, modelMatrix, position, bounds });
         }
     }
 
-    public get hasMobys(): boolean {
+    public hasVisibleMobys(): boolean {
         return this.draws.length > 0;
     }
 
@@ -263,7 +265,7 @@ export class SpyroMobyRenderer {
         template.setBindingLayouts(BINDING_LAYOUTS);
         template.setUniformBuffer(renderHelper.uniformBuffer);
         const camera = viewerInput.camera;
-        fillSpyroSceneParams(template, camera.clipFromWorldMatrix, 0);
+        fillSceneParams(template, camera.clipFromWorldMatrix, 0);
         getMatrixTranslation(this.cameraPos, camera.worldMatrix);
         getMatrixAxisZ(SCRATCH_AXIS, camera.worldMatrix);
         this.cameraYaw = Math.atan2(SCRATCH_AXIS[2], -SCRATCH_AXIS[0]) / (Math.PI * 2) * 512;
@@ -293,16 +295,16 @@ export class SpyroMobyRenderer {
     }
 
     private prepareDraw(renderInstManager: GfxRenderInstManager, viewMatrix: ReadonlyMat4, draw: MobyDraw, ticks: number): void {
-        const anim = draw.animation;
-        const frames = anim.frames;
-        const time = (ticks + draw.startTime) % anim.duration;
+        const animation = draw.animation;
+        const frames = animation.frames;
+        const time = (ticks + draw.startTime) % animation.duration;
         let frameIndex = 0;
         while (frameIndex + 1 < frames.length && frames[frameIndex + 1].start <= time) {
             frameIndex++;
         }
         const frame = frames[frameIndex];
         const next = frames[(frameIndex + 1) % frames.length];
-        const end = frameIndex + 1 < frames.length ? next.start : anim.duration;
+        const end = frameIndex + 1 < frames.length ? next.start : animation.duration;
 
         const template = renderInstManager.pushTemplate();
         let offs = template.allocateUniformBuffer(SpyroShader.ub_DrawParams, 28);
@@ -322,13 +324,13 @@ export class SpyroMobyRenderer {
         const phase = Math.abs(depth) / 4 + draw.metalPhase + yaw;
         d[offs++] = draw.shinyMode >= SpyroShinyMode.METAL ? ((phase % 256) + 256) % 256 : 0;
         // u_SpriteScale (1)
-        d[offs++] = anim.scale;
+        d[offs++] = animation.scale;
         // u_ShinyLightIndex (1)
         d[offs++] = draw.shinyLight;
         draw.buffers.setOnRenderInst(template, frame, next);
 
         for (const pass of draw.passes[frame.variantIndex]) {
-            submitSpyroDrawPass(renderInstManager, pass, depth);
+            submitDrawPass(renderInstManager, pass, depth);
         }
         renderInstManager.popTemplate();
     }

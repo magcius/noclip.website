@@ -245,7 +245,7 @@ void main() {
     `;
 }
 
-export function getSpyroShaderFlags(texture: SpyroTexture, blendMode: SpyroBlendMode, blended: boolean, isWater: boolean): SpyroShaderFlags {
+export function getShaderFlags(texture: SpyroTexture, blendMode: SpyroBlendMode, blended: boolean, isWater: boolean): SpyroShaderFlags {
     let flags = SpyroShaderFlags.TEXTURED;
     if (isWater) {
         flags |= SpyroShaderFlags.WATER;

@@ -1,6 +1,6 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { readSpyroColors, SPYRO_POSITION_SCALE } from "./bin";
-import { getSpyroCLUT, getSpyroTexelClass, SpyroBlendMode, SpyroTextureData, SpyroVRAM } from "./texture";
+import { readColors, SPYRO_POSITION_SCALE } from "./bin";
+import { getCLUT, getTexelClass, SpyroBlendMode, SpyroTextureData, SpyroVRAM } from "./texture";
 
 export const SPYRO_MOBY_ATTR_STRIDE = 12;
 const MOBY_INSTANCE_SIZE = 88;
@@ -278,8 +278,19 @@ class MeshBuilder {
 }
 
 function signExtend32(value: number, bits: number): number {
-    const shift = 32 - bits;
-    return (value << shift) >> shift;
+    return (value << (32 - bits)) >> (32 - bits);
+}
+
+function splitColor(color: number): number[] {
+    return [color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF];
+}
+
+function getRegionKey(texture: FaceTexture): number {
+    return texture.tpage * 65536 + texture.clut;
+}
+
+function getCornerCount(face: Face): number {
+    return face.isSprite ? 4 : face.vertices.length;
 }
 
 function buildDeltaTable(): number[] {
@@ -294,7 +305,31 @@ function buildDeltaTable(): number[] {
     return table;
 }
 
-function readFaceTexture(t0: number, t1: number, t2: number, cornerCount: number, semiTransparent: boolean, maxDepth: number): FaceTexture | null {
+function flattenGroups(indices: number[], groups: Map<string, DrawGroup>): SpyroMobyDrawGroup[] {
+    return [...groups.values()].map(({ textured, sprite, shiny, back, blendMode, indices: groupIndices }) => {
+        const offset = indices.length;
+        for (const index of groupIndices) {
+            indices.push(index);
+        }
+        return { textured, sprite, shiny, back, blendMode, offset, count: groupIndices.length };
+    });
+}
+
+function getDefaultShiny(): SpyroMobyShiny {
+    return { mode: SpyroShinyMode.NONE, light: 0, base: [0, 0, 0], high: [0, 0, 0, 0], phase: 0 };
+}
+
+function createGemShiny(part: number): SpyroMobyShiny {
+    const [base, high] = GEM_SHINY_COLORS[part];
+    const shiny = getDefaultShiny();
+    shiny.mode = SpyroShinyMode.SPECULAR;
+    shiny.light = SHINY_LIGHT_GEM;
+    shiny.base = splitColor(base);
+    shiny.high = [...splitColor(high).map((c) => c * GEM_HIGH_SCALE), GEM_KNEE_STRENGTH];
+    return shiny;
+}
+
+function getFaceTexture(t0: number, t1: number, t2: number, cornerCount: number, semiTransparent: boolean, maxDepth: number): FaceTexture | null {
     const tpage = t1 >>> 16;
     const depth = (tpage >> 7) & 3;
     if ((tpage & 15) * 64 < 512 || depth > maxDepth) {
@@ -305,7 +340,7 @@ function readFaceTexture(t0: number, t1: number, t2: number, cornerCount: number
     return { tpage, clut: t0 >>> 16, uvs, blendMode };
 }
 
-function walkFaces(faceList: Uint8Array): Face[] {
+function readFaces(faceList: Uint8Array): Face[] {
     const data = new DataView(faceList.buffer, faceList.byteOffset, faceList.byteLength);
     const faces: Face[] = [];
     let offset = 4;
@@ -333,7 +368,7 @@ function walkFaces(faceList: Uint8Array): Face[] {
         let texture: FaceTexture | null = null;
         if (isSprite || (w0 & 2) !== 0) {
             const cornerCount = isSprite ? 4 : vertices.length;
-            texture = readFaceTexture(data.getUint32(offset, true), data.getUint32(offset + 4, true), data.getUint32(offset + 8, true), cornerCount, (w1 & 1) !== 0, 0);
+            texture = getFaceTexture(data.getUint32(offset, true), data.getUint32(offset + 4, true), data.getUint32(offset + 8, true), cornerCount, (w1 & 1) !== 0, 0);
             offset += 12;
         }
         faces.push({ isSprite, shiny: !isQuad && (w0 & 4) !== 0, doubleSided: (w0 & 1) !== 0, hidden: (w0 & FACE_HIDDEN) !== 0, vertices, colors, spriteSize, texture });
@@ -341,7 +376,7 @@ function walkFaces(faceList: Uint8Array): Face[] {
     return faces;
 }
 
-function walkFaces3(faceList: Uint8Array, isStatic: boolean): Face[] {
+function readFaces2(faceList: Uint8Array, isStatic: boolean): Face[] {
     const data = new DataView(faceList.buffer, faceList.byteOffset, faceList.byteLength);
     const faces: Face[] = [];
     const shifts = isStatic ? [21, 14, 7, 0] : [24, 16, 8, 0];
@@ -361,7 +396,7 @@ function walkFaces3(faceList: Uint8Array, isStatic: boolean): Face[] {
         let texture: FaceTexture | null = null;
         if ((w1 >>> 31) !== 0) {
             const t1 = data.getUint32(offset + 4, true);
-            texture = readFaceTexture(data.getUint32(offset, true), t1 & 0x7FFFFFFF, data.getUint32(offset + 8, true), vertices.length, (t1 >>> 31) !== 0, 1);
+            texture = getFaceTexture(data.getUint32(offset, true), t1 & 0x7FFFFFFF, data.getUint32(offset + 8, true), vertices.length, (t1 >>> 31) !== 0, 1);
             offset += 12;
         }
         const shiny = isStatic ? (w1 & 2) !== 0 : isTriangle && (w1 & 0x20) !== 0;
@@ -369,14 +404,6 @@ function walkFaces3(faceList: Uint8Array, isStatic: boolean): Face[] {
         faces.push({ isSprite: false, shiny, doubleSided, hidden: false, vertices, colors, spriteSize: [], texture });
     }
     return faces;
-}
-
-function getCornerCount(face: Face): number {
-    return face.isSprite ? 4 : face.vertices.length;
-}
-
-function getRegionKey(texture: FaceTexture): number {
-    return texture.tpage * 65536 + texture.clut;
 }
 
 function buildAtlas(textures: FaceTexture[]): TextureAtlas | null {
@@ -427,16 +454,6 @@ function addTriangles(group: DrawGroup, start: number, triangles: number[][], re
     }
 }
 
-function flattenGroups(indices: number[], groups: Map<string, DrawGroup>): SpyroMobyDrawGroup[] {
-    return [...groups.values()].map(({ textured, sprite, shiny, back, blendMode, indices: groupIndices }) => {
-        const offset = indices.length;
-        for (const index of groupIndices) {
-            indices.push(index);
-        }
-        return { textured, sprite, shiny, back, blendMode, offset, count: groupIndices.length };
-    });
-}
-
 function getGroup(groups: Map<string, DrawGroup>, textured: boolean, sprite: boolean, shiny: boolean, back: boolean, blendMode: SpyroBlendMode): DrawGroup {
     const key = `${textured}_${sprite}_${shiny}_${back}_${blendMode}`;
     let group = groups.get(key);
@@ -453,7 +470,7 @@ function decodeTexels(vram: SpyroVRAM, tpage: number, clutWord: number, x0: numb
     const bits = 4 << depth;
     const pageX = (tpage & 15) * 64 - 512;
     const pageY = ((tpage >> 4) & 1) * 256;
-    const clut = getSpyroCLUT(vram, (clutWord & 31) * 16, clutWord >> 6, 1 << bits);
+    const clut = getCLUT(vram, (clutWord & 31) * 16, clutWord >> 6, 1 << bits);
     const texels = new Uint32Array(width * height);
     for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
@@ -487,7 +504,7 @@ function buildModelTexture(faces: Face[], vram: SpyroVRAM): ModelTexture {
         }
         regionTexels.push(decoded);
     }
-    const texture = { width: atlas.width, height: atlas.height, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClass(regionTexels) };
+    const texture = { width: atlas.width, height: atlas.height, mips: [new Uint8Array(texels.buffer)], texelClasses: getTexelClass(regionTexels) };
     return { atlas, texture };
 }
 
@@ -512,6 +529,43 @@ function decodeVertices(data: DataView, base: number, header: AnimationHeader, f
             x = signExtend32(w >>> 11, 11);
             y = signExtend32(w, 12) * 2;
             useShort = (w & 1) !== 0;
+        }
+        vertices[i] = [x, -y, -z];
+    }
+    return vertices;
+}
+
+function decodeVertices2(data: DataView, base: number, header: AnimationHeader3, w0: number): number[][] {
+    let longOffset = base + header.verts;
+    let shortOffset = base + header.streams + (w0 & 0xFFFF) * 2;
+    let byteOffset = shortOffset + ((w0 >>> 16) & 0x1FF) * 2;
+    let useShort = ((w0 >>> 25) & 1) !== 0;
+    const vertices: number[][] = Array(header.vertexCount);
+    let x = 0, y = 0, z = 0;
+    for (let i = 0; i < header.vertexCount; i++, longOffset += 4) {
+        const w = data.getUint32(longOffset, true);
+        if (!useShort) {
+            const b = data.getUint8(byteOffset++);
+            useShort = (b & 1) !== 0;
+            const t = (w + DELTA_TABLE[b >> 1]) >>> 0;
+            z += signExtend32(t >>> 21, 11);
+            x -= signExtend32(t >>> 10, 11);
+            y -= signExtend32(t, 10) * 2;
+        } else {
+            const h = data.getInt16(shortOffset, true);
+            shortOffset += 2;
+            useShort = (h & 1) !== 0;
+            if ((h & 2) === 0) {
+                z += (h >> 9) + signExtend32(w >>> 21, 11);
+                x -= signExtend32(h >> 4, 7) + signExtend32(w >>> 10, 11);
+                y -= signExtend32(h >> 1, 5) * 4 + signExtend32(w, 10) * 2;
+            } else {
+                const h2 = data.getInt16(shortOffset, true);
+                shortOffset += 2;
+                y = signExtend32(h & 0xFFC, 12);
+                z = h2 >> 5;
+                x = (signExtend32(h2, 6) << 5) | ((h & 0xF000) >> 11);
+            }
         }
         vertices[i] = [x, -y, -z];
     }
@@ -568,7 +622,7 @@ function readAnimatedModel(data: DataView, offset: number, classId: number, vram
         if (meshIndex === undefined) {
             meshIndex = builders.length;
             const faceList = new Uint8Array(data.buffer, data.byteOffset + base + header.faces, data.getUint32(base + header.faces, true) + 4).slice();
-            builders.push(new MeshBuilder(readSpyroColors(data, base + header.colors, header.colorCount), walkFaces(faceList)));
+            builders.push(new MeshBuilder(readColors(data, base + header.colors, header.colorCount), readFaces(faceList)));
             faceLists.push(faceList);
             meshKeys.set(meshKey, meshIndex);
         }
@@ -585,7 +639,7 @@ function readAnimatedModel(data: DataView, offset: number, classId: number, vram
             };
             frames[j] = {
                 positionIndex: builder.addPositions(`${frame.vertexOffset}_${header.shortShift}`, () => decodeVertices(data, base, header, frame)),
-                variantIndex: builder.addVariant(frame.patchOffset, () => walkFaces(patchFaceList(data, base, faceList, frame.patchOffset))),
+                variantIndex: builder.addVariant(frame.patchOffset, () => readFaces(patchFaceList(data, base, faceList, frame.patchOffset))),
                 start: j * frameDuration
             };
         }
@@ -596,44 +650,7 @@ function readAnimatedModel(data: DataView, offset: number, classId: number, vram
     return { classId, meshes: builders.map((builder) => builder.build(atlas)), animations, texture };
 }
 
-function decodeVertices3(data: DataView, base: number, header: AnimationHeader3, w0: number): number[][] {
-    let longOffset = base + header.verts;
-    let shortOffset = base + header.streams + (w0 & 0xFFFF) * 2;
-    let byteOffset = shortOffset + ((w0 >>> 16) & 0x1FF) * 2;
-    let useShort = ((w0 >>> 25) & 1) !== 0;
-    const vertices: number[][] = Array(header.vertexCount);
-    let x = 0, y = 0, z = 0;
-    for (let i = 0; i < header.vertexCount; i++, longOffset += 4) {
-        const w = data.getUint32(longOffset, true);
-        if (!useShort) {
-            const b = data.getUint8(byteOffset++);
-            useShort = (b & 1) !== 0;
-            const t = (w + DELTA_TABLE[b >> 1]) >>> 0;
-            z += signExtend32(t >>> 21, 11);
-            x -= signExtend32(t >>> 10, 11);
-            y -= signExtend32(t, 10) * 2;
-        } else {
-            const h = data.getInt16(shortOffset, true);
-            shortOffset += 2;
-            useShort = (h & 1) !== 0;
-            if ((h & 2) === 0) {
-                z += (h >> 9) + signExtend32(w >>> 21, 11);
-                x -= signExtend32(h >> 4, 7) + signExtend32(w >>> 10, 11);
-                y -= signExtend32(h >> 1, 5) * 4 + signExtend32(w, 10) * 2;
-            } else {
-                const h2 = data.getInt16(shortOffset, true);
-                shortOffset += 2;
-                y = signExtend32(h & 0xFFC, 12);
-                z = h2 >> 5;
-                x = (signExtend32(h2, 6) << 5) | ((h & 0xF000) >> 11);
-            }
-        }
-        vertices[i] = [x, -y, -z];
-    }
-    return vertices;
-}
-
-function readAnimatedModel3(data: DataView, offset: number, classId: number, vram: SpyroVRAM): SpyroMobyModel {
+function readAnimatedModel2(data: DataView, offset: number, classId: number, vram: SpyroVRAM): SpyroMobyModel {
     const animationCount = data.getInt32(offset, true);
     const base = offset + data.getUint32(offset + 56, true);
     const meshKeys = new Map<string, number>();
@@ -661,8 +678,8 @@ function readAnimatedModel3(data: DataView, offset: number, classId: number, vra
         if (meshIndex === undefined) {
             meshIndex = builders.length;
             const faceList = new Uint8Array(data.buffer, data.byteOffset + base + header.faces, data.getUint32(base + header.faces, true) + 4);
-            const faces = walkFaces3(faceList, false);
-            builders.push(new MeshBuilder(readSpyroColors(data, base + header.colors, header.colorCount), faces));
+            const faces = readFaces2(faceList, false);
+            builders.push(new MeshBuilder(readColors(data, base + header.colors, header.colorCount), faces));
             meshFaces.push(faces);
             meshKeys.set(meshKey, meshIndex);
         }
@@ -675,7 +692,7 @@ function readAnimatedModel3(data: DataView, offset: number, classId: number, vra
         for (let j = 0; j < header.frameCount; j++, frameOffset += 8) {
             const w0 = data.getUint32(frameOffset, true);
             const w1 = data.getUint32(frameOffset + 4, true);
-            const positionIndex = builder.addPositions(`${header.verts}_${header.streams}_${w0 & 0x3FFFFFF}`, () => decodeVertices3(data, base, header, w0));
+            const positionIndex = builder.addPositions(`${header.verts}_${header.streams}_${w0 & 0x3FFFFFF}`, () => decodeVertices2(data, base, header, w0));
             frames[j] = { positionIndex, variantIndex, start };
             start += (((w1 >>> 9) & 15) + 1) / 2;
         }
@@ -695,8 +712,8 @@ function readStaticModel(data: DataView, offset: number, classId: number, vram: 
         const part = offset + data.getUint32(offset + 20 + i * 4, true);
         const faceOffset = base + data.getUint16(part + 8, true);
         const faceList = new Uint8Array(data.buffer, data.byteOffset + faceOffset, data.getUint32(faceOffset, true) + 4);
-        const faces = walkFaces3(faceList, true);
-        const builder = new MeshBuilder(readSpyroColors(data, base + data.getUint16(part + 10, true), data.getUint8(part)), faces);
+        const faces = readFaces2(faceList, true);
+        const builder = new MeshBuilder(readColors(data, base + data.getUint16(part + 10, true), data.getUint8(part)), faces);
 
         // vertices (4)
         const vertices: number[][] = Array(data.getUint8(part + 1));
@@ -714,17 +731,6 @@ function readStaticModel(data: DataView, offset: number, classId: number, vram: 
     return { classId, meshes: builders.map((builder) => builder.build(atlas)), animations, texture };
 }
 
-function computeSimpleFaceColor(normal: number[], gemColors: number[][] | undefined, specular: boolean): number[] {
-    const dot = normal[0] * SIMPLE_LIGHT[0] + normal[1] * SIMPLE_LIGHT[1] + normal[2] * SIMPLE_LIGHT[2];
-    const length = Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
-    const light = Math.max(0, dot / (length || 1) / SIMPLE_LIGHT_LENGTH);
-    if (specular && gemColors !== undefined) {
-        const [dark, bright] = gemColors;
-        return [0, 1, 2].map((i) => Math.min(255, Math.floor(dark[i] + bright[i] * light)));
-    }
-    return SIMPLE_GREY.map((c) => Math.min(255, Math.floor(c * (0.45 + 0.9 * light))));
-}
-
 function readSimpleModel(data: DataView, offset: number, classId: number): SpyroMobyModel {
     const vertexCount = data.getUint8(offset);
     const faceCount = data.getUint8(offset + 1);
@@ -732,8 +738,18 @@ function readSimpleModel(data: DataView, offset: number, classId: number): Spyro
     const colorOffset = offset + (data.getUint32(offset + 8, true) & 2147483647);
     let faceOffset = offset + (data.getUint32(offset + 12, true) & 2147483647);
     const isVertexLit = vertexOffset !== offset + 16;
-    const colors = readSpyroColors(data, colorOffset, (faceOffset - colorOffset) / 4);
+    const colors = readColors(data, colorOffset, (faceOffset - colorOffset) / 4);
     const gemColors = GEM_COLORS[classId];
+    const computeFaceColor = (normal: number[], gemColors: number[][] | undefined, specular: boolean) => {
+        const dot = normal[0] * SIMPLE_LIGHT[0] + normal[1] * SIMPLE_LIGHT[1] + normal[2] * SIMPLE_LIGHT[2];
+        const length = Math.sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+        const light = Math.max(0, dot / (length || 1) / SIMPLE_LIGHT_LENGTH);
+        if (specular && gemColors !== undefined) {
+            const [dark, bright] = gemColors;
+            return [0, 1, 2].map((i) => Math.min(255, Math.floor(dark[i] + bright[i] * light)));
+        }
+        return SIMPLE_GREY.map((c) => Math.min(255, Math.floor(c * (0.45 + 0.9 * light))));
+    }
 
     // vertices (3)
     const vertices: number[][] = Array(vertexCount);
@@ -754,7 +770,7 @@ function readSimpleModel(data: DataView, offset: number, classId: number): Spyro
         let c: number[][];
         if ((w0 & 1) !== 0) {
             const normal = [signExtend32(w1 >>> 16, 8), signExtend32(w1 >>> 8, 8), signExtend32(w1 >>> 24, 8)];
-            c = Array(4).fill(computeSimpleFaceColor(normal, gemColors, (w0 & 2) !== 0));
+            c = Array(4).fill(computeFaceColor(normal, gemColors, (w0 & 2) !== 0));
         } else if (isVertexLit) {
             c = [SIMPLE_GREY, SIMPLE_GREY, SIMPLE_GREY, SIMPLE_GREY];
         } else {
@@ -776,14 +792,6 @@ function readSimpleModel(data: DataView, offset: number, classId: number): Spyro
     return { classId, meshes: [mesh], animations: [animation], texture: null };
 }
 
-function getDefaultShiny(): SpyroMobyShiny {
-    return { mode: SpyroShinyMode.NONE, light: 0, base: [0, 0, 0], high: [0, 0, 0, 0], phase: 0 };
-}
-
-function splitColor(color: number): number[] {
-    return [color & 0xFF, (color >> 8) & 0xFF, (color >> 16) & 0xFF];
-}
-
 function readShiny(view: DataView, offs: number): SpyroMobyShiny {
     const shiny = getDefaultShiny();
     if ((view.getUint8(offs + 75) & 0x80) === 0) {
@@ -803,17 +811,7 @@ function readShiny(view: DataView, offs: number): SpyroMobyShiny {
     return shiny;
 }
 
-function createGemShiny(part: number): SpyroMobyShiny {
-    const [base, high] = GEM_SHINY_COLORS[part];
-    const shiny = getDefaultShiny();
-    shiny.mode = SpyroShinyMode.SPECULAR;
-    shiny.light = SHINY_LIGHT_GEM;
-    shiny.base = splitColor(base);
-    shiny.high = [...splitColor(high).map((c) => c * GEM_HIGH_SCALE), GEM_KNEE_STRENGTH];
-    return shiny;
-}
-
-function readShiny3(view: DataView, offs: number, classId: number): SpyroMobyShiny {
+function readShiny2(view: DataView, offs: number, classId: number): SpyroMobyShiny {
     const shiny = getDefaultShiny();
     const w = view.getUint32(offs + 84, true);
     const mode = (w >>> 28) & 7;
@@ -829,32 +827,31 @@ function readShiny3(view: DataView, offs: number, classId: number): SpyroMobyShi
     return shiny;
 }
 
-export function buildSpyroMobyModels(file: ArrayBufferSlice, vram: SpyroVRAM, gameNumber: number): Map<number, SpyroMobyModel> {
+export function buildMobys(file: ArrayBufferSlice, vram: SpyroVRAM, gameNumber: number): Map<number, SpyroMobyModel> {
     const data = file.createDataView();
     const models = new Map<number, SpyroMobyModel>();
-    const isGame1 = gameNumber === 1;
-    const tableOffset = isGame1 ? 80 : 160;
-    const classOffset = isGame1 ? 336 : 416;
+    const tableOffset = gameNumber === 1 ? 80 : gameNumber === 2 ? 64 : 160;
+    const classOffset = tableOffset + MODEL_SLOT_COUNT * 4;
     for (let i = 0; i < MODEL_SLOT_COUNT; i++) {
         const offset = data.getInt32(tableOffset + i * 4, true);
         const classId = data.getUint16(classOffset + i * 2, true);
-        if (offset <= 0 || (!isGame1 && i > 0 && classId === 0)) {
+        if (offset <= 0 || (gameNumber !== 1 && i > 0 && classId === 0)) {
             break;
         }
         if (i === 0) {
             continue;
         }
         const isStatic = data.getInt32(offset, true) < 0;
-        if (isGame1) {
+        if (gameNumber === 1) {
             models.set(classId, isStatic ? readSimpleModel(data, offset, classId) : readAnimatedModel(data, offset, classId, vram));
         } else {
-            models.set(classId, isStatic ? readStaticModel(data, offset, classId, vram) : readAnimatedModel3(data, offset, classId, vram));
+            models.set(classId, isStatic ? readStaticModel(data, offset, classId, vram) : readAnimatedModel2(data, offset, classId, vram));
         }
     }
     return models;
 }
 
-export function buildSpyroSharedMobyModels(sharedFile: ArrayBufferSlice): Map<number, SpyroMobyModel> {
+export function buildSharedMobys(sharedFile: ArrayBufferSlice): Map<number, SpyroMobyModel> {
     const data = sharedFile.createDataView();
     const models = new Map<number, SpyroMobyModel>();
     for (let i = 0; i < MODEL_SLOT_COUNT; i++) {
@@ -870,7 +867,7 @@ export function buildSpyroSharedMobyModels(sharedFile: ArrayBufferSlice): Map<nu
     return models;
 }
 
-export function parseSpyroMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM, gameNumber: number): SpyroTextureData | null {
+export function readMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM, gameNumber: number): SpyroTextureData | null {
     const data = file.createDataView();
     const scene = data.getUint32(24, true);
     let tpage, clutWord;
@@ -878,7 +875,7 @@ export function parseSpyroMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM, 
         clutWord = data.getUint16(scene + 130, true);
         tpage = data.getUint16(scene + 134, true);
     } else {
-        const word = data.getUint32(scene + 20, true);
+        const word = data.getUint32(scene + (gameNumber === 2 ? 16 : 20), true);
         tpage = word & 0xFFFF;
         clutWord = word >>> 16;
     }
@@ -886,10 +883,10 @@ export function parseSpyroMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM, 
         return null;
     }
     const texels = decodeTexels(vram, tpage, clutWord, 0, 0, METAL_TILE_SIZE, METAL_TILE_SIZE);
-    return { width: METAL_TILE_SIZE, height: METAL_TILE_SIZE, mips: [new Uint8Array(texels.buffer)], texelClasses: getSpyroTexelClass([texels]) };
+    return { width: METAL_TILE_SIZE, height: METAL_TILE_SIZE, mips: [new Uint8Array(texels.buffer)], texelClasses: getTexelClass([texels]) };
 }
 
-export function buildSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: number): SpyroMobyInstance[] {
+export function buildMobyInstances(data: ArrayBufferSlice, gameNumber: number): SpyroMobyInstance[] {
     if (data.byteLength < 92) {
         return [];
     }
@@ -898,7 +895,7 @@ export function buildSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: numb
     const count = view.getUint32(0, true);
     const instances: SpyroMobyInstance[] = Array(count);
     for (let i = 0, offs = 4; i < count; i++, offs += MOBY_INSTANCE_SIZE) {
-        const classId = gameNumber === 2 ? view.getUint8(offs + 54) : view.getInt16(offs + 54, true);
+        const classId = view.getInt16(offs + 54, true);
         const instance: SpyroMobyInstance = {
             x: view.getInt32(offs + 12, true) * SPYRO_POSITION_SCALE,
             y: view.getInt32(offs + 16, true) * SPYRO_POSITION_SCALE,
@@ -911,13 +908,13 @@ export function buildSpyroMobyInstances(data: ArrayBufferSlice, gameNumber: numb
         };
         if (gameNumber === 1) {
             instance.shiny = readShiny(view, offs);
-        } else if (gameNumber === 3) {
+        } else {
             instance.rotation = [view.getInt8(offs + 68), view.getInt8(offs + 69), view.getUint8(offs + 70)];
             if (classId === GEM_CLASS) {
                 instance.animation = GEM_PARTS[view.getUint8(offs + 80)] ?? 0;
                 instance.shiny = createGemShiny(instance.animation);
             } else {
-                instance.shiny = readShiny3(view, offs, classId);
+                instance.shiny = readShiny2(view, offs, classId);
             }
         }
         instances[i] = instance;

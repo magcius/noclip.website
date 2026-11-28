@@ -10,8 +10,8 @@ import { clamp, getMatrixTranslation } from "../MathHelpers";
 import { Destroyable } from "../SceneBase";
 import { ViewerRenderInput } from "../viewer";
 import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "./bin";
-import { fillSpyroSceneParams, makeSpyroDrawPass, translateSpyroPositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh } from "./render";
-import { getSpyroShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
+import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh } from "./render";
+import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
 import { SpyroBlendMode, SpyroTexture } from "./texture";
 
 const enum Step {
@@ -22,6 +22,34 @@ const enum Step {
     DEPTH,
     COUNT
 }
+
+const MEGA_STATE_STENCIL: Partial<GfxMegaStateDescriptor> = { depthWrite: false, stencilCompare: GfxCompareMode.Always, stencilWrite: true, stencilPassOp: GfxStencilOp.Replace };
+const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false, stencilCompare: GfxCompareMode.Equal };
+const MEGA_STATE_UNDER: Partial<GfxMegaStateDescriptor> = { stencilCompare: GfxCompareMode.NotEqual };
+const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimple({ depthWrite: true }, { channelWriteMask: GfxChannelWriteMask.None });
+const PLANE_TOLERANCE = 0.5;
+const FADE_START = 768;
+const FADE_END = 1024;
+const EDGE_ON_MIN = 64 / 4096;
+const EDGE_ON_MAX = 1983 / 4096;
+const PLANE_MIN_DISTANCE = 10;
+const SCREEN_NEAR = -2047 / 16;
+const SCREEN_RANGE = 2688;
+const SCREEN_FADE_START = 1024;
+const SCREEN_FADE_END = 1280;
+const SCREEN_FADE_MAX = 4095 / 4096;
+const SHIMMER_BASE = 224;
+const SHIMMER_AMPLITUDE = 16;
+const SHIMMER_BLUE = 192;
+const SCREEN_CENTER_X = 256;
+const SCREEN_CENTER_Y = 120;
+const SCREEN_SCALE_X = 341;
+const SCREEN_SCALE_Y = 213;
+const SCRATCH_VIEW = mat4.create();
+const SCRATCH_SCREEN = mat4.create();
+const SCRATCH_CAMERA = vec3.create();
+const SCRATCH_FILL = vec4.create();
+const SCRATCH_SKY = vec4.create();
 
 interface Triangle {
     origin: number[];
@@ -74,34 +102,6 @@ function getPlaneCoords(triangle: Triangle, p: number[]): number[] {
     return [dotOffset(p, triangle.origin, triangle.tangent), dotOffset(p, triangle.origin, triangle.bitangent)];
 }
 
-const MEGA_STATE_STENCIL: Partial<GfxMegaStateDescriptor> = { depthWrite: false, stencilCompare: GfxCompareMode.Always, stencilWrite: true, stencilPassOp: GfxStencilOp.Replace };
-const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false, stencilCompare: GfxCompareMode.Equal };
-const MEGA_STATE_UNDER: Partial<GfxMegaStateDescriptor> = { stencilCompare: GfxCompareMode.NotEqual };
-const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimple({ depthWrite: true }, { channelWriteMask: GfxChannelWriteMask.None });
-const PLANE_TOLERANCE = 0.5;
-const FADE_START = 768;
-const FADE_END = 1024;
-const EDGE_ON_MIN = 64 / 4096;
-const EDGE_ON_MAX = 1983 / 4096;
-const PLANE_MIN_DISTANCE = 10;
-const SCREEN_NEAR = -2047 / 16;
-const SCREEN_RANGE = 2688;
-const SCREEN_FADE_START = 1024;
-const SCREEN_FADE_END = 1280;
-const SCREEN_FADE_MAX = 4095 / 4096;
-const SHIMMER_BASE = 224;
-const SHIMMER_AMPLITUDE = 16;
-const SHIMMER_BLUE = 192;
-const SCREEN_CENTER_X = 256;
-const SCREEN_CENTER_Y = 120;
-const SCREEN_SCALE_X = 341;
-const SCREEN_SCALE_Y = 213;
-const SCRATCH_VIEW = mat4.create();
-const SCRATCH_SCREEN = mat4.create();
-const SCRATCH_CAMERA = vec3.create();
-const SCRATCH_FILL = vec4.create();
-const SCRATCH_SKY = vec4.create();
-
 export class SpyroPortalRenderer implements Destroyable {
     public distanceEffects: boolean = true;
     public hiddenPolygons = new Set<SpyroMDLPolygon>();
@@ -114,31 +114,31 @@ export class SpyroPortalRenderer implements Destroyable {
     constructor(cache: GfxRenderCache, level: SpyroGround, portals: SpyroPortal[], textures: SpyroTexture[], sampler: GfxSamplerDescriptor) {
         this.program = cache.createProgram(new SpyroShader(SpyroShaderFlags.FADE));
         const mesh = new SpyroMesh(false);
-        for (let portalIndex = 0; portalIndex < portals.length; portalIndex++) {
-            const portal = portals[portalIndex];
+        for (let i = 0; i < portals.length; i++) {
+            const portal = portals[i];
             const sky = portal.sky;
             const points = portal.points;
             const bounds = new AABB();
             const center = vec3.create();
             for (const p of points) {
-                const point = translateSpyroPositionToNoclip(vec3.create(), p);
+                const point = translatePositionToNoclip(vec3.create(), p);
                 bounds.unionPoint(point);
                 vec3.scaleAndAdd(center, center, point, 1 / points.length);
             }
-            const vertices = points.map((p, i) => mesh.addVertex(portalIndex, i, 0, p, sky.backgroundColor));
+            const vertices = points.map((p, index) => mesh.addVertex(i, index, 0, p, sky.backgroundColor));
             const outlineOffset = mesh.indices.length;
-            for (let i = 1; i < vertices.length - 1; i++) {
-                mesh.indices.push(vertices[0], vertices[i], vertices[i + 1]);
+            for (let j = 1; j < vertices.length - 1; j++) {
+                mesh.indices.push(vertices[0], vertices[j], vertices[j + 1]);
             }
             this.draws.push({
                 mode: portal.mode,
                 sky: new SpyroSkyMesh(cache, sky),
                 bounds,
                 center,
-                depthPoint: translateSpyroPositionToNoclip(vec3.create(), portal.depthPoint),
-                apex: translateSpyroPositionToNoclip(vec3.create(), points[2]),
+                depthPoint: translatePositionToNoclip(vec3.create(), portal.depthPoint),
+                apex: translatePositionToNoclip(vec3.create(), points[2]),
                 edgeAngle: Math.atan2(points[points.length - 1][1] - points[0][1], points[points.length - 1][0] - points[0][0]),
-                twoSided: portal.twoSided,
+                twoSided: portal.doubleSided,
                 backgroundColor: vec3.fromValues(sky.backgroundColor[0] / 255, sky.backgroundColor[1] / 255, sky.backgroundColor[2] / 255),
                 outlineOffset,
                 outlineCount: mesh.indices.length - outlineOffset,
@@ -160,8 +160,8 @@ export class SpyroPortalRenderer implements Destroyable {
                 }
             }
             const triangles: Triangle[] = [];
-            for (let j = 1; j < count - 1; j++) {
-                const indices = [0, j, j + 1];
+            for (let i = 1; i < count - 1; i++) {
+                const indices = [0, i, i + 1];
                 const [p0, p1, p2] = indices.map((c) => points[c]);
                 const normal = vec3.cross(vec3.create(), vec3.sub(vec3.create(), p1 as vec3, p0 as vec3), vec3.sub(vec3.create(), p2 as vec3, p0 as vec3));
                 vec3.normalize(normal, normal);
@@ -229,7 +229,7 @@ export class SpyroPortalRenderer implements Destroyable {
                     if (portalIndex < 0) {
                         continue;
                     }
-                    straddler = { portalIndex, partIndex, polygons: [], corners: corners.map((c) => translateSpyroPositionToNoclip(vec3.create(), c)) };
+                    straddler = { portalIndex, partIndex, polygons: [], corners: corners.map((c) => translatePositionToNoclip(vec3.create(), c)) };
                     straddlerMap.set(polygon.corners, straddler);
                 }
                 straddler.polygons.push(polygon);
@@ -251,9 +251,9 @@ export class SpyroPortalRenderer implements Destroyable {
                 }
                 const polygon = straddler.polygons[0];
                 const texture = textures[polygon.textureIndex];
-                const flags = getSpyroShaderFlags(texture, polygon.blendMode, false, polygon.isWater);
+                const flags = getShaderFlags(texture, polygon.blendMode, false, polygon.isWater);
                 this.straddlerPasses.push({
-                    ...makeSpyroDrawPass(cache, flags, null, null, mesh.indices.length - offset, offset),
+                    ...makeDrawPass(cache, flags, null, null, mesh.indices.length - offset, offset),
                     samplerBindings: [{ gfxTexture: texture.gfxTexture, gfxSampler }],
                     portalIndex: straddler.portalIndex,
                     corners: straddler.corners,
@@ -268,14 +268,17 @@ export class SpyroPortalRenderer implements Destroyable {
         const camera = viewerInput.camera;
         const template = renderInstManager.pushTemplate();
         template.setGfxProgram(this.program);
+
         computeViewMatrixSkybox(SCRATCH_VIEW, camera);
         mat4.rotateY(SCRATCH_VIEW, SCRATCH_VIEW, -ticks * 2 / 4096 * Math.PI * 2);
         mat4.mul(SCRATCH_VIEW, camera.projectionMatrix, SCRATCH_VIEW);
+
         const tanY = Math.tan(camera.fovY / 2);
         const scaleX = 1 / (SCREEN_SCALE_X * tanY * camera.aspect);
         const scaleY = -1 / (SCREEN_SCALE_Y * tanY);
         mat4.set(SCRATCH_SCREEN, scaleX, 0, 0, 0, 0, scaleY, 0, 0, 0, 0, 0, 0, -SCREEN_CENTER_X * scaleX, -SCREEN_CENTER_Y * scaleY, 0.5, 1);
         getMatrixTranslation(SCRATCH_CAMERA, camera.worldMatrix);
+
         for (let i = 0; i < this.draws.length; i++) {
             const draw = this.draws[i];
             const depth = computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, draw.depthPoint);
@@ -284,7 +287,7 @@ export class SpyroPortalRenderer implements Destroyable {
             }
             const drawSky = draw.mode === SpyroPortalMode.SKYBOX ? this.getSkyboxFade(draw, i, ticks) : this.getScreenFade(i, ticks, depth);
             const fill = this.getOutline(renderInstManager, draw, i, Step.STENCIL, MEGA_STATE_STENCIL);
-            fillSpyroSceneParams(fill, camera.clipFromWorldMatrix, 0, SCRATCH_FILL);
+            fillSceneParams(fill, camera.clipFromWorldMatrix, 0, SCRATCH_FILL);
             renderInstManager.submitRenderInst(fill);
             if (drawSky) {
                 const renderInst = renderInstManager.newRenderInst();
@@ -296,6 +299,7 @@ export class SpyroPortalRenderer implements Destroyable {
             }
             renderInstManager.submitRenderInst(this.getOutline(renderInstManager, draw, i, Step.DEPTH, MEGA_STATE_DEPTH));
         }
+
         if (this.straddlerBuffers !== null && !useLowLOD) {
             for (const draw of this.draws) {
                 let key = Math.floor(computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, draw.center) / 8);

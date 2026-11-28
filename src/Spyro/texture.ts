@@ -113,7 +113,7 @@ const enum TexelClass {
     OPAQUE = 1 << 2,
 }
 
-function parseTextureDefinition(data: DataView, offset: number, gameNumber: number): TextureDefinition {
+function readTextureDefinition(data: DataView, offset: number, gameNumber: number): TextureDefinition {
     const flags1 = data.getUint8(offset + 6);
     const flags2 = data.getUint8(offset + 7);
     let bitDepth: 4 | 8 | 15, shiftUnit: number;
@@ -142,11 +142,10 @@ function parseTextureDefinition(data: DataView, offset: number, gameNumber: numb
     };
 }
 
-function parseCornerTextureDefinitions(data: DataView, offset: number, gameNumber: number): TextureDefinition[] {
-    return [0, 1, 2, 3].map((i) => parseTextureDefinition(data, offset + i * 8, gameNumber));
-}
-
-function parseSpyroTextureTable(data: DataView, gameNumber: number): TextureHeader[] {
+function readTextureHeaders(data: DataView, gameNumber: number): TextureHeader[] {
+    const readCorners = (data: DataView, offset: number, gameNumber: number) => {
+        return [0, 1, 2, 3].map((i) => readTextureDefinition(data, offset + i * 8, gameNumber));
+    }
     const count = data.getUint32(0, true);
     const headers: TextureHeader[] = Array(count);
     if (gameNumber === 1) {
@@ -154,8 +153,8 @@ function parseSpyroTextureTable(data: DataView, gameNumber: number): TextureHead
         const corStart = 4 + 16 * count;
         for (let i = 0; i < count; i++) {
             headers[i] = {
-                mid: parseTextureDefinition(data, 4 + i * 16 + 8, gameNumber),
-                cor: parseCornerTextureDefinitions(data, corStart + i * 168 + 8, gameNumber)
+                mid: readTextureDefinition(data, 4 + i * 16 + 8, gameNumber),
+                cor: readCorners(data, corStart + i * 168 + 8, gameNumber)
             };
         }
     } else {
@@ -163,8 +162,8 @@ function parseSpyroTextureTable(data: DataView, gameNumber: number): TextureHead
         for (let i = 0; i < count; i++) {
             const offset = 4 + i * 48;
             headers[i] = {
-                mid: parseTextureDefinition(data, offset + 8, gameNumber),
-                cor: parseCornerTextureDefinitions(data, offset + 16, gameNumber)
+                mid: readTextureDefinition(data, offset + 8, gameNumber),
+                cor: readCorners(data, offset + 16, gameNumber)
             };
         }
     }
@@ -179,28 +178,6 @@ function remap(src: Uint32Array, size: number, getDestIndex: (x: number, y: numb
         }
     }
     return dest;
-}
-
-function applyTileRotation(texels: Uint32Array, tex: TextureDefinition, gameNumber: number): Uint32Array {
-    const size = tex.size;
-    switch (tex.rotation) {
-        case 1:
-            return mirror(flip(turn(texels, size), size), size);
-        case 2:
-            return gameNumber === 1 ? turn(turn(texels, size), size) : mirror(flip(texels, size), size);
-        case 3:
-            return gameNumber === 1 ? mirror(flip(texels, size), size) : turn(turn(texels, size), size);
-        case 4:
-            return mirror(turn(texels, size), size);
-        case 5:
-            return mirror(texels, size);
-        case 6:
-            return flip(turn(texels, size), size);
-        case 7:
-            return flip(texels, size);
-        default:
-            return texels;
-    }
 }
 
 function colorBitsToRGBA(word: number): number {
@@ -219,7 +196,7 @@ function decodeTile(vram: SpyroVRAM, tex: TextureDefinition, gameNumber: number)
     const startY = tex.y;
     const texels = new Uint32Array(size * size);
     if (tex.bitDepth === 4) {
-        const clut = getSpyroCLUT(vram, tex.pageX, tex.pageY, 16);
+        const clut = getCLUT(vram, tex.pageX, tex.pageY, 16);
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < size / 4; x++) {
                 const word = vram.getWord((startX >> 2) + x, startY + y);
@@ -229,7 +206,7 @@ function decodeTile(vram: SpyroVRAM, tex: TextureDefinition, gameNumber: number)
             }
         }
     } else if (tex.bitDepth === 8) {
-        const clut = getSpyroCLUT(vram, tex.pageX, tex.pageY, 256);
+        const clut = getCLUT(vram, tex.pageX, tex.pageY, 256);
         for (let y = 0; y < size; y++) {
             for (let x = 0; x < size / 2; x++) {
                 const word = vram.getWord((startX >> 1) + x, startY + y);
@@ -244,25 +221,37 @@ function decodeTile(vram: SpyroVRAM, tex: TextureDefinition, gameNumber: number)
             }
         }
     }
-    return applyTileRotation(texels, tex, gameNumber);
-}
-
-function combineCorners(corners: Uint32Array[], size: number): Uint32Array {
-    const [topLeft, topRight, bottomLeft, bottomRight] = corners;
-    const width = size * 2;
-    const combined = new Uint32Array(width * width);
-    for (let y = 0; y < size; y++) {
-        const start = y * size;
-        const end = start + size;
-        combined.set(topLeft.subarray(start, end), y * width);
-        combined.set(topRight.subarray(start, end), y * width + size);
-        combined.set(bottomLeft.subarray(start, end), (y + size) * width);
-        combined.set(bottomRight.subarray(start, end), (y + size) * width + size);
+    let rgba;
+    switch (tex.rotation) {
+        case 1:
+            rgba = mirror(flip(turn(texels, size), size), size);
+            break;
+        case 2:
+            rgba = gameNumber === 1 ? turn(turn(texels, size), size) : mirror(flip(texels, size), size);
+            break;
+        case 3:
+            rgba = gameNumber === 1 ? mirror(flip(texels, size), size) : turn(turn(texels, size), size);
+            break;
+        case 4:
+            rgba = mirror(turn(texels, size), size);
+            break;
+        case 5:
+            rgba = mirror(texels, size);
+            break;
+        case 6:
+            rgba = flip(turn(texels, size), size);
+            break;
+        case 7:
+            rgba = flip(texels, size);
+            break;
+        default:
+            rgba = texels;
+            break;
     }
-    return combined;
+    return rgba;
 }
 
-export function getSpyroTexelClass(levels: Uint32Array[]): TexelClass {
+export function getTexelClass(levels: Uint32Array[]): TexelClass {
     let classes = 0;
     for (const level of levels) {
         for (let i = 0; i < level.length; i++) {
@@ -273,7 +262,7 @@ export function getSpyroTexelClass(levels: Uint32Array[]): TexelClass {
     return classes;
 }
 
-export function getSpyroCLUT(vram: SpyroVRAM, px: number, py: number, n: number): Uint32Array {
+export function getCLUT(vram: SpyroVRAM, px: number, py: number, n: number): Uint32Array {
     const clut = new Uint32Array(n);
     for (let i = 0; i < n; i++) {
         clut[i] = colorBitsToRGBA(vram.getWordByIndex((py * 512 + px) + i));
@@ -281,16 +270,27 @@ export function getSpyroCLUT(vram: SpyroVRAM, px: number, py: number, n: number)
     return clut;
 }
 
-export function buildSpyroRawTextures(vram: SpyroVRAM, textureTable: DataView, gameNumber: number, levelId: number, subLevelId: number): SpyroRawTexture[] {
+export function buildRawTextures(vram: SpyroVRAM, textureTable: DataView, gameNumber: number, levelId: number, subLevelId: number): SpyroRawTexture[] {
     const invalidCOR = (gameNumber === 3 && subLevelId > 0) ? S3_SUBLEVEL_INVALID_COR_TEXTURES.get(levelId) ?? [] : [];
-    return parseSpyroTextureTable(textureTable, gameNumber).map(({ mid, cor }, i) => {
+    return readTextureHeaders(textureTable, gameNumber).map(({ mid, cor }, i) => {
         const mips: Uint32Array[] = [];
         if (!invalidCOR.includes(i)) {
-            mips.push(combineCorners(cor.map((c) => decodeTile(vram, c, gameNumber)), cor[0].size));
+            const [topLeft, topRight, bottomLeft, bottomRight] = cor.map((c) => decodeTile(vram, c, gameNumber));
+            const width = cor[0].size * 2;
+            const combined = new Uint32Array(width * width);
+            for (let y = 0; y < cor[0].size; y++) {
+                const start = y * cor[0].size;
+                const end = start + cor[0].size;
+                combined.set(topLeft.subarray(start, end), y * width);
+                combined.set(topRight.subarray(start, end), y * width + cor[0].size);
+                combined.set(bottomLeft.subarray(start, end), (y + cor[0].size) * width);
+                combined.set(bottomRight.subarray(start, end), (y + cor[0].size) * width + cor[0].size);
+            }
+            mips.push(combined);
         }
         mips.push(decodeTile(vram, mid, gameNumber));
 
-        const texelClasses = getSpyroTexelClass(mips);
+        const texelClasses = getTexelClass(mips);
         if (gameNumber === 1) {
             // unknown s1 semi-transparency bits, but semi-transparent textures always contain STP texels
             mid.semiTransparent = (texelClasses & TexelClass.STP) !== 0;

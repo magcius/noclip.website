@@ -54,16 +54,16 @@ export interface SpyroLevelRawData {
 }
 
 export const enum SpyroPortalMode {
-    SKYBOX,
-    SCREEN
+    SKYBOX, // s1
+    SCREEN // s2 and s3
 }
 
 export interface SpyroPortal {
     mode: SpyroPortalMode;
-    points: number[][]; // 4 or 5 points that make up the stencil outline
+    points: number[][]; // absolute positions for stencil outline
     sky: SpyroSky;
     depthPoint: number[];
-    twoSided: boolean;
+    doubleSided: boolean;
 }
 
 export interface SpyroSky {
@@ -212,7 +212,7 @@ function buildSkyPart(data: DataView, offset: number, gameNumber: number): SkyPa
     offset += vertexCount * 4;
 
     // colors (4)
-    const clut = readSpyroColors(data, offset, colorCount);
+    const clut = readColors(data, offset, colorCount);
     offset += colorCount * 4;
 
     // polygons (8 for s1, s2/s3 is variable size)
@@ -269,7 +269,78 @@ function buildSkyPart(data: DataView, offset: number, gameNumber: number): SkyPa
     return { vlut, clut, polygons };
 }
 
-export function readSpyroColors(data: DataView, offset: number, count: number): number[][] {
+function readPortals(subfile2: Parser): SpyroPortal[] {
+    const portals: SpyroPortal[] = [];
+    const portalCount = subfile2.getUint32();
+    for (let i = 0; i < portalCount; i++) {
+        const offs = subfile2.offset;
+        const pointCount = subfile2.getInt32At(offs + 4);
+        const points: number[][] = [];
+        for (let j = 0; j < pointCount; j++) {
+            const p = offs + 32 + j * 12;
+            points.push([subfile2.getInt32At(p) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 4) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 8) * SPYRO_POSITION_SCALE]);
+        }
+        subfile2.skip(32 + pointCount * 12 + 20);
+        const sky = buildSky(subfile2.readSection().createDataView(), 1);
+        portals.push({ mode: SpyroPortalMode.SKYBOX, points, sky, depthPoint: points[0], doubleSided: true });
+    }
+    return portals;
+}
+
+function readPortals2(data: ArrayBufferSlice): SpyroPortal[] {
+    const portals: SpyroPortal[] = [];
+    if (data.byteLength < 4) {
+        return portals;
+    }
+    const view = data.createDataView();
+    const portalCount = view.getUint32(0, true);
+    for (let i = 0; i < portalCount; i++) {
+        const offs = 4 + i * 0x44;
+        const raw: number[][] = [];
+        for (let j = 0; j < 5; j++) {
+            raw.push([view.getInt32(offs + j * 12, true), view.getInt32(offs + j * 12 + 4, true), view.getInt32(offs + j * 12 + 8, true)]);
+        }
+        if (raw.every((p) => p.every((v) => v === 0))) {
+            continue;
+        }
+        const center = [raw[2][0], raw[2][1], raw[2][2] - PORTAL_DEPTH_OFFSET];
+        const points = raw.map((p) => p.map((v, k) => {
+            const d = v - center[k];
+            return (v + Math.sign(d) * (Math.abs(d) >> 6)) * SPYRO_POSITION_SCALE;
+        }));
+        const sky = readPortalSky2(view, view.getUint32(offs + 0x3C, true) - 4);
+        const depthPoint = center.map((v) => v * SPYRO_POSITION_SCALE);
+        portals.push({ mode: SpyroPortalMode.SCREEN, points, sky, depthPoint, doubleSided: view.getUint8(offs + 0x41) === 1 });
+    }
+    return portals;
+}
+
+function readPortalSky2(view: DataView, offset: number): SpyroSky {
+    const backgroundColor = readColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
+    offset += 0x3C;
+    const vertexCount = view.getUint32(offset, true);
+    const vertexOffset = offset + view.getUint32(offset + 4, true);
+    const vlut: number[][] = Array(vertexCount);
+    for (let i = 0; i < vertexCount; i++) {
+        const w = view.getInt32(vertexOffset + i * 4, true);
+        const x = view.getInt16(vertexOffset + i * 4, true);
+        vlut[i] = [x / 32, 0, ((w - x) >> 16) / 32];
+    }
+    const clut = readColors(view, offset + view.getUint32(offset + 12, true), view.getUint32(offset + 8, true));
+    const polyCount = view.getUint32(offset + 16, true);
+    const polyOffset = offset + view.getUint32(offset + 20, true);
+    const polygons: Polygon[] = Array(polyCount);
+    for (let i = 0; i < polyCount; i++) {
+        const v = view.getUint32(polyOffset + i * 8, true);
+        const c = view.getUint32(polyOffset + i * 8 + 4, true);
+        const vertices = [(v >>> 20) & 1023, (v >>> 10) & 1023, v & 1023];
+        const colors = (c & 0x80000000) ? [(c >>> 20) & 1023, (c >>> 20) & 1023, (c >>> 20) & 1023] : [(c >>> 20) & 1023, (c >>> 10) & 1023, c & 1023];
+        polygons[i] = { vertices, colors };
+    }
+    return { backgroundColor, parts: [{ vlut, clut, polygons }] };
+}
+
+export function readColors(data: DataView, offset: number, count: number): number[][] {
     const colors: number[][] = Array(count);
     for (let i = 0; i < count; i++, offset += 4) {
         colors[i] = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2)];
@@ -277,7 +348,7 @@ export function readSpyroColors(data: DataView, offset: number, count: number): 
     return colors;
 }
 
-export function buildSpyroSky(data: DataView, gameNumber: number): SpyroSky {
+export function buildSky(data: DataView, gameNumber: number): SpyroSky {
     const backgroundColor = [data.getUint8(0), data.getUint8(1), data.getUint8(2)];
     const partCount = data.getUint32(4, true);
     let pointer = 8;
@@ -293,7 +364,7 @@ export function buildSpyroSky(data: DataView, gameNumber: number): SpyroSky {
     return { backgroundColor, parts };
 }
 
-export function buildSpyroGround(data: DataView, textures: SpyroRawTexture[], gameNumber: number, id: number): SpyroGround {
+export function buildGround(data: DataView, textures: SpyroRawTexture[], gameNumber: number, id: number): SpyroGround {
     let partCount = data.getUint32(0, true);
     let offset = 4;
     const partOffsets: number[] = [];
@@ -334,7 +405,7 @@ export function buildSpyroGround(data: DataView, textures: SpyroRawTexture[], ga
         offset += header.lodVertexCount * 4;
 
         // LOD colors (4)
-        const clutLOD = readSpyroColors(data, offset, header.lodColorCount);
+        const clutLOD = readColors(data, offset, header.lodColorCount);
         offset += header.lodColorCount * 4;
 
         // LOD polys (8)
@@ -377,7 +448,7 @@ export function buildSpyroGround(data: DataView, textures: SpyroRawTexture[], ga
         offset += header.mdlVertexCount * 4;
 
         // MDL colors (4)
-        const clut = readSpyroColors(data, offset, header.mdlColorCount);
+        const clut = readColors(data, offset, header.mdlColorCount);
         offset += header.mdlColorCount * 4;
 
         // MID colors (4)
@@ -427,78 +498,7 @@ export function buildSpyroGround(data: DataView, textures: SpyroRawTexture[], ga
     return { textures, gameNumber, id, parts };
 }
 
-function readPortals(subfile2: Parser): SpyroPortal[] {
-    const portals: SpyroPortal[] = [];
-    const portalCount = subfile2.getUint32();
-    for (let i = 0; i < portalCount; i++) {
-        const offs = subfile2.offset;
-        const pointCount = subfile2.getInt32At(offs + 4);
-        const points: number[][] = [];
-        for (let j = 0; j < pointCount; j++) {
-            const p = offs + 32 + j * 12;
-            points.push([subfile2.getInt32At(p) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 4) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 8) * SPYRO_POSITION_SCALE]);
-        }
-        subfile2.skip(32 + pointCount * 12 + 20);
-        const sky = buildSpyroSky(subfile2.readSection().createDataView(), 1);
-        portals.push({ mode: SpyroPortalMode.SKYBOX, points, sky, depthPoint: points[0], twoSided: true });
-    }
-    return portals;
-}
-
-function readPortalSky3(view: DataView, offset: number): SpyroSky {
-    const backgroundColor = readSpyroColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
-    offset += 0x3C;
-    const vertexCount = view.getUint32(offset, true);
-    const vertexOffset = offset + view.getUint32(offset + 4, true);
-    const vlut: number[][] = Array(vertexCount);
-    for (let i = 0; i < vertexCount; i++) {
-        const w = view.getInt32(vertexOffset + i * 4, true);
-        const x = view.getInt16(vertexOffset + i * 4, true);
-        vlut[i] = [x / 32, 0, ((w - x) >> 16) / 32];
-    }
-    const clut = readSpyroColors(view, offset + view.getUint32(offset + 12, true), view.getUint32(offset + 8, true));
-    const polyCount = view.getUint32(offset + 16, true);
-    const polyOffset = offset + view.getUint32(offset + 20, true);
-    const polygons: Polygon[] = Array(polyCount);
-    for (let i = 0; i < polyCount; i++) {
-        const v = view.getUint32(polyOffset + i * 8, true);
-        const c = view.getUint32(polyOffset + i * 8 + 4, true);
-        const vertices = [(v >>> 20) & 1023, (v >>> 10) & 1023, v & 1023];
-        const colors = (c & 0x80000000) ? [(c >>> 20) & 1023, (c >>> 20) & 1023, (c >>> 20) & 1023] : [(c >>> 20) & 1023, (c >>> 10) & 1023, c & 1023];
-        polygons[i] = { vertices, colors };
-    }
-    return { backgroundColor, parts: [{ vlut, clut, polygons }] };
-}
-
-function readPortals3(data: ArrayBufferSlice): SpyroPortal[] {
-    const portals: SpyroPortal[] = [];
-    if (data.byteLength < 4) {
-        return portals;
-    }
-    const view = data.createDataView();
-    const portalCount = view.getUint32(0, true);
-    for (let i = 0; i < portalCount; i++) {
-        const offs = 4 + i * 0x44;
-        const raw: number[][] = [];
-        for (let j = 0; j < 5; j++) {
-            raw.push([view.getInt32(offs + j * 12, true), view.getInt32(offs + j * 12 + 4, true), view.getInt32(offs + j * 12 + 8, true)]);
-        }
-        if (raw.every((p) => p.every((v) => v === 0))) {
-            continue;
-        }
-        const center = [raw[2][0], raw[2][1], raw[2][2] - PORTAL_DEPTH_OFFSET];
-        const points = raw.map((p) => p.map((v, k) => {
-            const d = v - center[k];
-            return (v + Math.sign(d) * (Math.abs(d) >> 6)) * SPYRO_POSITION_SCALE;
-        }));
-        const sky = readPortalSky3(view, view.getUint32(offs + 0x3C, true) - 4);
-        const depthPoint = center.map((v) => v * SPYRO_POSITION_SCALE);
-        portals.push({ mode: SpyroPortalMode.SCREEN, points, sky, depthPoint, twoSided: view.getUint8(offs + 0x41) === 1 });
-    }
-    return portals;
-}
-
-export function parseSpyroLevelSubfile(data: ArrayBufferSlice, isStandard: boolean): SpyroLevelRawData {
+export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): SpyroLevelRawData {
     const file = new Parser(data);
 
     let vram;
@@ -554,7 +554,7 @@ export function parseSpyroLevelSubfile(data: ArrayBufferSlice, isStandard: boole
     return { vram: new SpyroVRAM(vram), textureTable, ground, sky, mobyInstances, portals };
 }
 
-export function parseSpyroLevelSubfile2(data: ArrayBufferSlice, gameNumber: number, levelNumber: number, isFlyover: boolean): SpyroLevelRawData {
+export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelNumber: number, isFlyover: boolean): SpyroLevelRawData {
     const file = new Parser(data);
 
     const subfile1 = file.getSubfile(0);
@@ -585,8 +585,8 @@ export function parseSpyroLevelSubfile2(data: ArrayBufferSlice, gameNumber: numb
     }
     sky = subfile2.readSection();
     let portals: SpyroPortal[] = [];
-    if (gameNumber === 3 && levelNumber === 0 && !isFlyover) {
-        portals = readPortals3(subfile2.readSection());
+    if (levelNumber === 0 && !isFlyover) {
+        portals = readPortals2(subfile2.readSection());
     }
     // some other stuff like particle and sound effects, egg names in s3
 
@@ -668,8 +668,6 @@ export function parseSpyroLevelSubfile2(data: ArrayBufferSlice, gameNumber: numb
             }
             mobyInstances = subfile4.readSection();
             // a bunch of padding then the dialogue section
-        } else {
-            mobyInstances = EMPTY_ARRAYBUFFERSLICE;
         }
     }
 

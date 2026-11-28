@@ -14,7 +14,7 @@ import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } fro
 import { SpyroBlendMode, SpyroTexture, SpyroTextureData } from "./texture";
 import { SpyroPortalRenderer } from "./render_portal";
 import { SpyroMobyRenderer } from "./render_moby";
-import { getSpyroShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
+import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
 
 const TICKS_PER_SECOND = 30;
 const SORT_MAX_DEPTH = 0x40000;
@@ -91,11 +91,11 @@ function makeBlendMegaState(blendDstFactor: GfxBlendFactor): Partial<GfxMegaStat
     return megaState;
 }
 
-export function translateSpyroPositionToNoclip(dst: vec3, p: ArrayLike<number>): vec3 {
+export function translatePositionToNoclip(dst: vec3, p: ArrayLike<number>): vec3 {
     return vec3.set(dst, p[0], p[2], -p[1]); // convert from z-up to y-up
 }
 
-export function fillSpyroSceneParams(renderInst: GfxRenderInst, clip: ReadonlyMat4, time: number, fade: ReadonlyVec4 = FADE_NONE): void {
+export function fillSceneParams(renderInst: GfxRenderInst, clip: ReadonlyMat4, time: number, fade: ReadonlyVec4 = FADE_NONE): void {
     let offs = renderInst.allocateUniformBuffer(SpyroShader.ub_SceneParams, 24);
     const d = renderInst.mapUniformBufferF32(SpyroShader.ub_SceneParams);
     // u_Clip (16)
@@ -106,7 +106,7 @@ export function fillSpyroSceneParams(renderInst: GfxRenderInst, clip: ReadonlyMa
     d[offs++] = time;
 }
 
-export function makeSpyroDrawPass(cache: GfxRenderCache, flags: SpyroShaderFlags, samplerBindings: GfxSamplerBinding[] | null, megaState: Partial<GfxMegaStateDescriptor> | null, count: number, offset: number): SpyroDrawPass {
+export function makeDrawPass(cache: GfxRenderCache, flags: SpyroShaderFlags, samplerBindings: GfxSamplerBinding[] | null, megaState: Partial<GfxMegaStateDescriptor> | null, count: number, offset: number): SpyroDrawPass {
     const blended = (flags & SpyroShaderFlags.BLENDED) !== 0;
     const layer = (flags & SpyroShaderFlags.ALPHA_TEST) ? GfxRendererLayer.OPAQUE + 1 : GfxRendererLayer.OPAQUE;
     return {
@@ -120,7 +120,7 @@ export function makeSpyroDrawPass(cache: GfxRenderCache, flags: SpyroShaderFlags
     };
 }
 
-export function submitSpyroDrawPass(renderInstManager: GfxRenderInstManager, pass: SpyroDrawPass, depth: number): void {
+export function submitDrawPass(renderInstManager: GfxRenderInstManager, pass: SpyroDrawPass, depth: number): void {
     const renderInst = renderInstManager.newRenderInst();
     renderInst.setGfxProgram(pass.program);
     if (pass.megaState !== null) {
@@ -134,11 +134,7 @@ export function submitSpyroDrawPass(renderInstManager: GfxRenderInstManager, pas
     renderInstManager.submitRenderInst(renderInst);
 }
 
-export function getSpyroIndexFormat(vertexCount: number): GfxFormat {
-    return vertexCount <= 0x10000 ? GfxFormat.U16_R : GfxFormat.U32_R;
-}
-
-export function createSpyroIndexBuffer(device: GfxDevice, indices: number[], format: GfxFormat): GfxIndexBufferDescriptor {
+export function createIndexBuffer(device: GfxDevice, indices: number[], format: GfxFormat): GfxIndexBufferDescriptor {
     const data = format === GfxFormat.U16_R ? new Uint16Array(indices.length + (indices.length & 1)) : new Uint32Array(indices.length);
     data.set(indices);
     return { buffer: createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, data.buffer), byteOffset: 0 };
@@ -176,7 +172,7 @@ export class SpyroMesh {
         let index = this.vertexMap.get(key);
         if (index === undefined) {
             index = this.positions.length / 3;
-            const p = translateSpyroPositionToNoclip(SCRATCH_POSITION, v);
+            const p = translatePositionToNoclip(SCRATCH_POSITION, v);
             this.positions.push(p[0], p[1], p[2]);
             this.colors.push(c[0], c[1], c[2]);
             this.uvs.push(uv[0], uv[1]);
@@ -188,8 +184,8 @@ export class SpyroMesh {
     public buildBuffers(cache: GfxRenderCache): SpyroBuffers {
         // assumes data has already been added and ready to go
         const vertexCount = this.positions.length / 3;
-        const indexBufferFormat = getSpyroIndexFormat(vertexCount);
-        const indexBuffer = createSpyroIndexBuffer(cache.device, this.indices, indexBufferFormat);
+        const indexBufferFormat = vertexCount <= 0x10000 ? GfxFormat.U16_R : GfxFormat.U32_R;
+        const indexBuffer = createIndexBuffer(cache.device, this.indices, indexBufferFormat);
 
         let vertexBuffer: GfxVertexBufferDescriptor;
         const vData = new ArrayBuffer(vertexCount * this.stride);
@@ -250,7 +246,7 @@ export class SpyroSkyMesh {
     }
 
     public setOnRenderInst(renderInst: GfxRenderInst, clip: ReadonlyMat4, fade?: ReadonlyVec4): void {
-        fillSpyroSceneParams(renderInst, clip, 0, fade);
+        fillSceneParams(renderInst, clip, 0, fade);
         this.buffers.setOnRenderInst(renderInst);
         renderInst.setDrawCount(this.drawCount);
     }
@@ -294,8 +290,39 @@ class GroundRenderer {
         // for now, all parts are combined into a single mesh
         const mesh = new SpyroMesh(true);
         const groups = this.buildDrawGroups(mesh, parts, textures, hiddenPolygons);
-        this.buildMDLPasses(mesh, groups, textures, parts.map(this.computePartCenter));
-        this.buildLODPass(mesh, parts);
+
+        this.buildMDLPasses(mesh, groups, textures, parts.map((part) => {
+            const center = vec3.create();
+            if (part.vlut.length === 0) {
+                return center;
+            }
+            const min = vec3.fromValues(Infinity, Infinity, Infinity);
+            const max = vec3.fromValues(-Infinity, -Infinity, -Infinity);
+            for (const v of part.vlut) {
+                vec3.min(min, min, v as vec3);
+                vec3.max(max, max, v as vec3);
+            }
+            vec3.lerp(center, min, max, 0.5);
+            return translatePositionToNoclip(center, center);
+        }));
+
+        const indices = mesh.indices;
+        const offset = indices.length;
+        for (let i = 0; i < parts.length; i++) {
+            const part = parts[i];
+            const partKey = parts.length + i;
+            for (const polygon of part.polygonsLOD) {
+                for (let j = 0; j < 3; j++) {
+                    const vi = polygon.vertices[j], ci = polygon.colors[j];
+                    indices.push(mesh.addVertex(partKey, vi, ci, part.vlutLOD[vi], part.clutLOD[ci]));
+                }
+            }
+        }
+        const count = indices.length - offset;
+        if (count > 0) {
+            this.passesLOD.push(this.makePass(SpyroShaderFlags.NONE, null, count, offset, null, null));
+        }
+
         this.buffers = mesh.buildBuffers(cache);
     }
 
@@ -311,7 +338,7 @@ class GroundRenderer {
                 indices.push(i);
             }
             const blended = group.partIndex !== null;
-            const flags = getSpyroShaderFlags(textures[group.textureIndex], group.blendMode, blended, group.isWater);
+            const flags = getShaderFlags(textures[group.textureIndex], group.blendMode, blended, group.isWater);
             const samplers = samplerBindings[group.textureIndex];
             if (group.partIndex !== null) {
                 this.passesMDL.push(this.makePass(flags, samplers, count, offset, partCenters[group.partIndex], MEGA_STATE_BLEND[group.blendMode]));
@@ -319,45 +346,6 @@ class GroundRenderer {
                 this.passesMDL.push(this.makePass(flags, samplers, count, offset, null, null));
             }
         }
-    }
-
-    private buildLODPass(mesh: SpyroMesh, parts: SpyroGroundPart[]): void {
-        const indices = mesh.indices;
-        const offset = indices.length;
-        for (let partIndex = 0; partIndex < parts.length; partIndex++) {
-            const part = parts[partIndex];
-            // LOD vertices get their own key range after the MDL ones
-            const partKey = parts.length + partIndex;
-            for (const polygon of part.polygonsLOD) {
-                for (let i = 0; i < 3; i++) {
-                    const vi = polygon.vertices[i], ci = polygon.colors[i];
-                    indices.push(mesh.addVertex(partKey, vi, ci, part.vlutLOD[vi], part.clutLOD[ci]));
-                }
-            }
-        }
-        const count = indices.length - offset;
-        if (count > 0) {
-            this.passesLOD.push(this.makePass(SpyroShaderFlags.NONE, null, count, offset, null, null));
-        }
-    }
-
-    private makePass(flags: SpyroShaderFlags, samplerBindings: GfxSamplerBinding[] | null, count: number, offset: number, center: vec3 | null, megaState: Partial<GfxMegaStateDescriptor> | null): GroundPass {
-        return { ...makeSpyroDrawPass(this.cache, flags, samplerBindings, megaState, count, offset), center };
-    }
-
-    private computePartCenter(part: SpyroGroundPart): vec3 {
-        const center = vec3.create();
-        if (part.vlut.length === 0) {
-            return center;
-        }
-        const min = vec3.fromValues(Infinity, Infinity, Infinity);
-        const max = vec3.fromValues(-Infinity, -Infinity, -Infinity);
-        for (const v of part.vlut) {
-            vec3.min(min, min, v as vec3);
-            vec3.max(max, max, v as vec3);
-        }
-        vec3.lerp(center, min, max, 0.5);
-        return translateSpyroPositionToNoclip(center, center);
     }
 
     private buildDrawGroups(mesh: SpyroMesh, parts: SpyroGroundPart[], textures: SpyroTexture[], hiddenPolygons: Set<SpyroMDLPolygon>): DrawGroup[] {
@@ -393,6 +381,10 @@ class GroundRenderer {
         return [...groups.values()];
     }
 
+    private makePass(flags: SpyroShaderFlags, samplerBindings: GfxSamplerBinding[] | null, count: number, offset: number, center: vec3 | null, megaState: Partial<GfxMegaStateDescriptor> | null): GroundPass {
+        return { ...makeDrawPass(this.cache, flags, samplerBindings, megaState, count, offset), center };
+    }
+
     public hasLowLOD(): boolean {
         return this.passesLOD.length > 0;
     }
@@ -402,7 +394,7 @@ class GroundRenderer {
         this.buffers.setOnRenderInst(template);
         const passes = useLowLOD ? this.passesLOD : this.passesMDL;
         for (const pass of passes) {
-            submitSpyroDrawPass(renderInstManager, pass, pass.center !== null ? computeViewSpaceDepthFromWorldSpacePoint(viewMatrix, pass.center) : 0);
+            submitDrawPass(renderInstManager, pass, pass.center !== null ? computeViewSpaceDepthFromWorldSpacePoint(viewMatrix, pass.center) : 0);
         }
         renderInstManager.popTemplate();
     }
@@ -445,7 +437,7 @@ export class SpyroRenderer {
         const template = renderHelper.renderInstManager.pushTemplate();
         template.setBindingLayouts(BINDING_LAYOUTS);
         template.setUniformBuffer(renderHelper.uniformBuffer);
-        fillSpyroSceneParams(template, viewerInput.camera.clipFromWorldMatrix, viewerInput.time * this.scrollSpeed);
+        fillSceneParams(template, viewerInput.camera.clipFromWorldMatrix, viewerInput.time * this.scrollSpeed);
  
         const ticks = viewerInput.time * TICKS_PER_SECOND / 1000;
         this.skyRenderer.prepareToRender(renderHelper.renderInstManager, viewerInput);
