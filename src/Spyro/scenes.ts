@@ -91,7 +91,6 @@ class Renderer implements SceneGfx {
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {
-        this.prepareToRender(viewerInput);
         const builder = this.renderHelper.renderGraph.newGraphBuilder();
         const mainColorDesc = makeBackbufferDescSimple(GfxrAttachmentSlot.Color0, viewerInput, opaqueBlackFullClearRenderPassDescriptor);
         mainColorDesc.clearColor = this.clearColor;
@@ -109,6 +108,7 @@ class Renderer implements SceneGfx {
         });
         this.renderHelper.antialiasingSupport.pushPasses(builder, viewerInput, mainColorTargetID);
         builder.resolveRenderTargetToExternalTexture(mainColorTargetID, viewerInput.onscreenTexture);
+        this.prepareToRender(viewerInput);
         builder.execute();
         this.renderInstListMain.reset();
     }
