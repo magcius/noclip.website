@@ -9,7 +9,7 @@ import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } fr
 import { clamp, getMatrixTranslation } from "../MathHelpers";
 import { Destroyable } from "../SceneBase";
 import { ViewerRenderInput } from "../viewer";
-import { SpyroGround, SpyroMDLPolygon, SpyroPortal } from "./bin";
+import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "./bin";
 import { fillSpyroSceneParams, makeSpyroDrawPass, translateSpyroPositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh } from "./render";
 import { getSpyroShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
 import { SpyroBlendMode, SpyroTexture } from "./texture";
@@ -48,10 +48,14 @@ interface StraddlerPass extends SpyroDrawPass {
 }
 
 interface Draw {
+    mode: SpyroPortalMode;
     sky: SpyroSkyMesh;
     bounds: AABB;
     center: vec3;
-    origin: vec3;
+    depthPoint: vec3;
+    apex: vec3;
+    edgeAngle: number;
+    twoSided: boolean;
     backgroundColor: vec3;
     outlineOffset: number;
     outlineCount: number;
@@ -77,7 +81,23 @@ const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimp
 const PLANE_TOLERANCE = 0.5;
 const FADE_START = 768;
 const FADE_END = 1024;
+const EDGE_ON_MIN = 64 / 4096;
+const EDGE_ON_MAX = 1983 / 4096;
+const PLANE_MIN_DISTANCE = 10;
+const SCREEN_NEAR = -2047 / 16;
+const SCREEN_RANGE = 2688;
+const SCREEN_FADE_START = 1024;
+const SCREEN_FADE_END = 1280;
+const SCREEN_FADE_MAX = 4095 / 4096;
+const SHIMMER_BASE = 224;
+const SHIMMER_AMPLITUDE = 16;
+const SHIMMER_BLUE = 192;
+const SCREEN_CENTER_X = 256;
+const SCREEN_CENTER_Y = 120;
+const SCREEN_SCALE_X = 341;
+const SCREEN_SCALE_Y = 213;
 const SCRATCH_VIEW = mat4.create();
+const SCRATCH_SCREEN = mat4.create();
 const SCRATCH_CAMERA = vec3.create();
 const SCRATCH_FILL = vec4.create();
 const SCRATCH_SKY = vec4.create();
@@ -111,10 +131,14 @@ export class SpyroPortalRenderer implements Destroyable {
                 mesh.indices.push(vertices[0], vertices[i], vertices[i + 1]);
             }
             this.draws.push({
+                mode: portal.mode,
                 sky: new SpyroSkyMesh(cache, sky),
                 bounds,
                 center,
-                origin: translateSpyroPositionToNoclip(vec3.create(), points[0]),
+                depthPoint: translateSpyroPositionToNoclip(vec3.create(), portal.depthPoint),
+                apex: translateSpyroPositionToNoclip(vec3.create(), points[2]),
+                edgeAngle: Math.atan2(points[points.length - 1][1] - points[0][1], points[points.length - 1][0] - points[0][0]),
+                twoSided: portal.twoSided,
                 backgroundColor: vec3.fromValues(sky.backgroundColor[0] / 255, sky.backgroundColor[1] / 255, sky.backgroundColor[2] / 255),
                 outlineOffset,
                 outlineCount: mesh.indices.length - outlineOffset,
@@ -124,6 +148,9 @@ export class SpyroPortalRenderer implements Destroyable {
         this.outlineBuffers = mesh.buildBuffers(cache);
 
         const shapes = portals.map((portal) => {
+            if (portal.mode !== SpyroPortalMode.SKYBOX) {
+                return [];
+            }
             const points = portal.points;
             const count = points.length;
             let bottomEdge = 0;
@@ -244,32 +271,27 @@ export class SpyroPortalRenderer implements Destroyable {
         computeViewMatrixSkybox(SCRATCH_VIEW, camera);
         mat4.rotateY(SCRATCH_VIEW, SCRATCH_VIEW, -ticks * 2 / 4096 * Math.PI * 2);
         mat4.mul(SCRATCH_VIEW, camera.projectionMatrix, SCRATCH_VIEW);
+        const tanY = Math.tan(camera.fovY / 2);
+        const scaleX = 1 / (SCREEN_SCALE_X * tanY * camera.aspect);
+        const scaleY = -1 / (SCREEN_SCALE_Y * tanY);
+        mat4.set(SCRATCH_SCREEN, scaleX, 0, 0, 0, 0, scaleY, 0, 0, 0, 0, 0, 0, -SCREEN_CENTER_X * scaleX, -SCREEN_CENTER_Y * scaleY, 0.5, 1);
         getMatrixTranslation(SCRATCH_CAMERA, camera.worldMatrix);
         for (let i = 0; i < this.draws.length; i++) {
             const draw = this.draws[i];
-            if (!camera.frustum.contains(draw.bounds)) {
+            const depth = computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, draw.depthPoint);
+            if (!camera.frustum.contains(draw.bounds) || (draw.mode === SpyroPortalMode.SCREEN && !this.isScreenVisible(draw, depth))) {
                 continue;
             }
-            const distance = vec3.distance(SCRATCH_CAMERA, draw.origin);
-            const fade = this.distanceEffects ? clamp((distance - FADE_START) / (FADE_END - FADE_START), 0, 1) : 0;
-            const pulse = Math.abs(Math.cos((ticks * 16 + i * 512) / 4096 * Math.PI * 2)) / 2;
-            const background = draw.backgroundColor;
-            for (let k = 0; k < 3; k++) {
-                const pulseColor = background[k] + (1 - background[k]) * pulse;
-                SCRATCH_FILL[k] = pulseColor;
-                SCRATCH_SKY[k] = background[k] + (pulseColor - background[k]) * fade;
-            }
-            SCRATCH_FILL[3] = fade;
-            SCRATCH_SKY[3] = fade;
+            const drawSky = draw.mode === SpyroPortalMode.SKYBOX ? this.getSkyboxFade(draw, i, ticks) : this.getScreenFade(i, ticks, depth);
             const fill = this.getOutline(renderInstManager, draw, i, Step.STENCIL, MEGA_STATE_STENCIL);
             fillSpyroSceneParams(fill, camera.clipFromWorldMatrix, 0, SCRATCH_FILL);
             renderInstManager.submitRenderInst(fill);
-            if (fade < 1) {
+            if (drawSky) {
                 const renderInst = renderInstManager.newRenderInst();
                 renderInst.setMegaStateFlags(MEGA_STATE_SKY);
                 renderInst.setStencilRef(i + 1);
                 renderInst.sortKey = getSortKey(i, Step.SKY);
-                draw.sky.setOnRenderInst(renderInst, SCRATCH_VIEW, SCRATCH_SKY);
+                draw.sky.setOnRenderInst(renderInst, draw.mode === SpyroPortalMode.SKYBOX ? SCRATCH_VIEW : SCRATCH_SCREEN, SCRATCH_SKY);
                 renderInstManager.submitRenderInst(renderInst);
             }
             renderInstManager.submitRenderInst(this.getOutline(renderInstManager, draw, i, Step.DEPTH, MEGA_STATE_DEPTH));
@@ -302,6 +324,46 @@ export class SpyroPortalRenderer implements Destroyable {
             }
         }
         renderInstManager.popTemplate();
+    }
+
+    private getSkyboxFade(draw: Draw, index: number, ticks: number): boolean {
+        const distance = vec3.distance(SCRATCH_CAMERA, draw.depthPoint);
+        const fade = this.distanceEffects ? clamp((distance - FADE_START) / (FADE_END - FADE_START), 0, 1) : 0;
+        const pulse = Math.abs(Math.cos((ticks * 16 + index * 512) / 4096 * Math.PI * 2)) / 2;
+        const background = draw.backgroundColor;
+        for (let k = 0; k < 3; k++) {
+            const pulseColor = background[k] + (1 - background[k]) * pulse;
+            SCRATCH_FILL[k] = pulseColor;
+            SCRATCH_SKY[k] = background[k] + (pulseColor - background[k]) * fade;
+        }
+        SCRATCH_FILL[3] = fade;
+        SCRATCH_SKY[3] = fade;
+        return fade < 1;
+    }
+
+    private isScreenVisible(draw: Draw, depth: number): boolean {
+        if (this.distanceEffects && (depth <= SCREEN_NEAR || depth >= SCREEN_RANGE)) {
+            return false;
+        }
+        const cx = SCRATCH_CAMERA[0] - draw.apex[0];
+        const cy = draw.apex[2] - SCRATCH_CAMERA[2];
+        let diff = (draw.edgeAngle - Math.atan2(cy, cx)) / (Math.PI * 2);
+        diff -= Math.floor(diff + 0.5);
+        if (Math.abs(diff) <= EDGE_ON_MIN || Math.abs(diff) > EDGE_ON_MAX) {
+            return false;
+        }
+        if (Math.hypot(cx, cy) * Math.abs(Math.sin(diff * Math.PI * 2)) < PLANE_MIN_DISTANCE) {
+            return false;
+        }
+        return diff > 0 || draw.twoSided;
+    }
+
+    private getScreenFade(index: number, ticks: number, depth: number): boolean {
+        const fade = this.distanceEffects ? clamp((depth - SCREEN_FADE_START) / (SCREEN_FADE_END - SCREEN_FADE_START), 0, SCREEN_FADE_MAX) : 0;
+        const shimmer = SHIMMER_BASE + SHIMMER_AMPLITUDE * Math.cos(((Math.floor(ticks) * 4 + index * 64) & 255) / 256 * Math.PI * 2);
+        vec4.set(SCRATCH_FILL, shimmer / 255, shimmer / 255, SHIMMER_BLUE / 255, fade);
+        vec4.copy(SCRATCH_SKY, SCRATCH_FILL);
+        return !this.distanceEffects || depth < SCREEN_FADE_END;
     }
 
     private getOutline(renderInstManager: GfxRenderInstManager, draw: Draw, index: number, step: Step, megaState: Partial<GfxMegaStateDescriptor>): GfxRenderInst {

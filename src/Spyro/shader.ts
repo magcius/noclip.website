@@ -17,7 +17,8 @@ export const enum SpyroShaderFlags {
     METAL = 1 << 10,
     METAL_POLAR = 1 << 11,
     SPECULAR_BACK = 1 << 12,
-    FADE = 1 << 13
+    FADE = 1 << 13,
+    ENV_MAP = 1 << 14
 }
 
 const SHADER_DEFINES: [SpyroShaderFlags, string][] = [
@@ -34,7 +35,15 @@ const SHADER_DEFINES: [SpyroShaderFlags, string][] = [
     [SpyroShaderFlags.METAL, "METAL"],
     [SpyroShaderFlags.METAL_POLAR, "METAL_POLAR"],
     [SpyroShaderFlags.SPECULAR_BACK, "SPECULAR_BACK"],
-    [SpyroShaderFlags.FADE, "FADE"]
+    [SpyroShaderFlags.FADE, "FADE"],
+    [SpyroShaderFlags.ENV_MAP, "ENV_MAP"]
+];
+const ENV_RADIUS = [
+    128, 127, 127, 126, 125, 125, 124, 124, 123, 122, 122, 121, 120, 120, 119, 118, 118, 117, 117, 116, 115, 115, 114, 113, 113, 112,
+    111, 111, 110, 109, 109, 108, 107, 107, 106, 105, 105, 104, 103, 103, 102, 101, 101, 100, 99, 99, 98, 97, 97, 96, 95, 95, 94, 93,
+    93, 92, 91, 90, 90, 89, 88, 88, 87, 86, 85, 85, 84, 83, 82, 82, 81, 80, 79, 79, 78, 77, 76, 75, 75, 74, 73, 72, 71, 71, 70, 69,
+    68, 67, 66, 65, 64, 64, 63, 62, 61, 60, 59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 48, 47, 46, 45, 44, 42, 41, 40, 38, 37, 36, 34,
+    32, 31, 29, 27, 25, 23, 20, 18, 14, 10, 0
 ];
 const METAL_ASIN = [
     4, 6, 8, 10, 11, 12, 13, 14, 15, 16, 17, 17, 18, 19, 20, 20, 21, 22, 22, 23, 23, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29,
@@ -75,16 +84,18 @@ layout(std140) uniform ub_SceneParams {
 layout(std140) uniform ub_MobyParams {
     vec4 u_SpriteRight;
     vec4 u_SpriteUp;
-    vec4 u_ShinyLight;
+    vec4 u_ShinyLight[3];
     vec4 u_CameraPos;
 };
 
 layout(std140) uniform ub_DrawParams {
     Mat4x4 u_Model;
-    vec4 u_ShinyColor;
+    vec4 u_ShinyBase;
+    vec4 u_ShinyHigh;
     float u_Blend;
     float u_MetalPhase;
     float u_SpriteScale;
+    float u_ShinyLightIndex;
 };
 #endif
 
@@ -114,7 +125,9 @@ layout(location = 3) in vec3 a_PositionNext;
 #ifdef SPRITE
 layout(location = 4) in ivec2 a_SpriteOffset;
 #endif
-#ifdef METAL
+#ifdef ENV_MAP
+const float ENV_RADIUS[129] = float[129](${ENV_RADIUS.map((v) => (v >> 1).toFixed(1)).join(", ")});
+#elif defined(METAL)
 const float METAL_ASIN[256] = float[256](${METAL_ASIN.map((v) => v.toFixed(1)).join(", ")});
 #endif
 
@@ -135,8 +148,13 @@ void main() {
 #ifdef METAL
     vec3 offset = mat3(UnpackMatrix(u_Model)) * modelPos;
     vec3 dir = vec3(offset.x, -offset.z, offset.y);
-    float elevation = clamp(floor(128.0 - 128.0 * dir.z / max(length(dir), 0.0001)), 0.0, 255.0);
-    float tilt = METAL_ASIN[int(elevation)];
+    #ifdef ENV_MAP
+        float elevation = clamp(floor(128.0 * dir.z / max(length(dir), 0.0001)), 0.0, 128.0);
+        float tilt = ENV_RADIUS[int(elevation)];
+    #else
+        float elevation = clamp(floor(128.0 - 128.0 * dir.z / max(length(dir), 0.0001)), 0.0, 255.0);
+        float tilt = METAL_ASIN[int(elevation)];
+    #endif
     float turn = (u_MetalPhase + atan(dir.y, dir.x) * 128.0 / 3.14159265) / 256.0;
     #ifdef METAL_POLAR
         float angle = fract(turn) * 6.2831853;
@@ -161,6 +179,10 @@ void main() {
 #endif
 
 #ifdef FRAG
+#ifdef SPECULAR
+const float SHINY_KNEE = 1472.0 / 2032.0;
+#endif
+
 void main() {
 #ifdef SPECULAR
     vec3 normal = normalize(cross(dFdx(v_WorldPos), dFdy(v_WorldPos)));
@@ -170,7 +192,8 @@ void main() {
     #ifdef SPECULAR_BACK
         normal = -normal;
     #endif
-    vec3 color = clamp(u_ShinyColor.rgb + u_ShinyColor.w * dot(u_ShinyLight.xyz, normal), 0.0, 1.0);
+    float light = dot(u_ShinyLight[int(u_ShinyLightIndex)].xyz, normal);
+    vec3 color = clamp(u_ShinyBase.rgb + u_ShinyHigh.rgb * light + u_ShinyHigh.a * max(0.0, light - SHINY_KNEE), 0.0, 1.0);
 #else
     vec3 color = v_Color;
 #endif

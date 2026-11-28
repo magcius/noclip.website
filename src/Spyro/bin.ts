@@ -2,6 +2,7 @@ import ArrayBufferSlice from "../ArrayBufferSlice";
 import { SpyroBlendMode, SpyroRawTexture, SpyroVRAM } from "./texture";
 
 export const SPYRO_POSITION_SCALE = 1.0 / 16.0;
+const PORTAL_DEPTH_OFFSET = 1344;
 const VRAM_SIZE = 0x80000;
 const EMPTY_ARRAYBUFFERSLICE = new ArrayBufferSlice(new Uint8Array().buffer);
 const UV_CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]]; // TL, TR, BR, BL
@@ -52,9 +53,17 @@ export interface SpyroLevelRawData {
     portals: SpyroPortal[];
 }
 
+export const enum SpyroPortalMode {
+    SKYBOX,
+    SCREEN
+}
+
 export interface SpyroPortal {
+    mode: SpyroPortalMode;
     points: number[][]; // 4 or 5 points that make up the stencil outline
     sky: SpyroSky;
+    depthPoint: number[];
+    twoSided: boolean;
 }
 
 export interface SpyroSky {
@@ -418,6 +427,77 @@ export function buildSpyroGround(data: DataView, textures: SpyroRawTexture[], ga
     return { textures, gameNumber, id, parts };
 }
 
+function readPortals(subfile2: Parser): SpyroPortal[] {
+    const portals: SpyroPortal[] = [];
+    const portalCount = subfile2.getUint32();
+    for (let i = 0; i < portalCount; i++) {
+        const offs = subfile2.offset;
+        const pointCount = subfile2.getInt32At(offs + 4);
+        const points: number[][] = [];
+        for (let j = 0; j < pointCount; j++) {
+            const p = offs + 32 + j * 12;
+            points.push([subfile2.getInt32At(p) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 4) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 8) * SPYRO_POSITION_SCALE]);
+        }
+        subfile2.skip(32 + pointCount * 12 + 20);
+        const sky = buildSpyroSky(subfile2.readSection().createDataView(), 1);
+        portals.push({ mode: SpyroPortalMode.SKYBOX, points, sky, depthPoint: points[0], twoSided: true });
+    }
+    return portals;
+}
+
+function readPortalSky3(view: DataView, offset: number): SpyroSky {
+    const backgroundColor = readSpyroColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
+    offset += 0x3C;
+    const vertexCount = view.getUint32(offset, true);
+    const vertexOffset = offset + view.getUint32(offset + 4, true);
+    const vlut: number[][] = Array(vertexCount);
+    for (let i = 0; i < vertexCount; i++) {
+        const w = view.getInt32(vertexOffset + i * 4, true);
+        const x = view.getInt16(vertexOffset + i * 4, true);
+        vlut[i] = [x / 32, 0, ((w - x) >> 16) / 32];
+    }
+    const clut = readSpyroColors(view, offset + view.getUint32(offset + 12, true), view.getUint32(offset + 8, true));
+    const polyCount = view.getUint32(offset + 16, true);
+    const polyOffset = offset + view.getUint32(offset + 20, true);
+    const polygons: Polygon[] = Array(polyCount);
+    for (let i = 0; i < polyCount; i++) {
+        const v = view.getUint32(polyOffset + i * 8, true);
+        const c = view.getUint32(polyOffset + i * 8 + 4, true);
+        const vertices = [(v >>> 20) & 1023, (v >>> 10) & 1023, v & 1023];
+        const colors = (c & 0x80000000) ? [(c >>> 20) & 1023, (c >>> 20) & 1023, (c >>> 20) & 1023] : [(c >>> 20) & 1023, (c >>> 10) & 1023, c & 1023];
+        polygons[i] = { vertices, colors };
+    }
+    return { backgroundColor, parts: [{ vlut, clut, polygons }] };
+}
+
+function readPortals3(data: ArrayBufferSlice): SpyroPortal[] {
+    const portals: SpyroPortal[] = [];
+    if (data.byteLength < 4) {
+        return portals;
+    }
+    const view = data.createDataView();
+    const portalCount = view.getUint32(0, true);
+    for (let i = 0; i < portalCount; i++) {
+        const offs = 4 + i * 0x44;
+        const raw: number[][] = [];
+        for (let j = 0; j < 5; j++) {
+            raw.push([view.getInt32(offs + j * 12, true), view.getInt32(offs + j * 12 + 4, true), view.getInt32(offs + j * 12 + 8, true)]);
+        }
+        if (raw.every((p) => p.every((v) => v === 0))) {
+            continue;
+        }
+        const center = [raw[2][0], raw[2][1], raw[2][2] - PORTAL_DEPTH_OFFSET];
+        const points = raw.map((p) => p.map((v, k) => {
+            const d = v - center[k];
+            return (v + Math.sign(d) * (Math.abs(d) >> 6)) * SPYRO_POSITION_SCALE;
+        }));
+        const sky = readPortalSky3(view, view.getUint32(offs + 0x3C, true) - 4);
+        const depthPoint = center.map((v) => v * SPYRO_POSITION_SCALE);
+        portals.push({ mode: SpyroPortalMode.SCREEN, points, sky, depthPoint, twoSided: view.getUint8(offs + 0x41) === 1 });
+    }
+    return portals;
+}
+
 export function parseSpyroLevelSubfile(data: ArrayBufferSlice, isStandard: boolean): SpyroLevelRawData {
     const file = new Parser(data);
 
@@ -441,20 +521,9 @@ export function parseSpyroLevelSubfile(data: ArrayBufferSlice, isStandard: boole
         subfile2.skipSection(); // collision data
     }
     const sky = subfile2.readSection();
-    const portals: SpyroPortal[] = [];
+    let portals: SpyroPortal[] = [];
     if (isStandard) {
-        const portalCount = subfile2.getUint32();
-        for (let i = 0; i < portalCount; i++) {
-            const offs = subfile2.offset;
-            const pointCount = subfile2.getInt32At(offs + 4);
-            const points: number[][] = [];
-            for (let j = 0; j < pointCount; j++) {
-                const p = offs + 32 + j * 12;
-                points.push([subfile2.getInt32At(p) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 4) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 8) * SPYRO_POSITION_SCALE]);
-            }
-            subfile2.skip(32 + pointCount * 12 + 20);
-            portals.push({ points, sky: buildSpyroSky(subfile2.readSection().createDataView(), 1) });
-        }
+        portals = readPortals(subfile2);
         // particle effect section
         // sound effect section
     }
@@ -515,6 +584,10 @@ export function parseSpyroLevelSubfile2(data: ArrayBufferSlice, gameNumber: numb
         subfile2.skipSection(); // collision data
     }
     sky = subfile2.readSection();
+    let portals: SpyroPortal[] = [];
+    if (gameNumber === 3 && levelNumber === 0 && !isFlyover) {
+        portals = readPortals3(subfile2.readSection());
+    }
     // some other stuff like particle and sound effects, egg names in s3
 
     // sublevels' first subfile (up to 3)
@@ -600,5 +673,5 @@ export function parseSpyroLevelSubfile2(data: ArrayBufferSlice, gameNumber: numb
         }
     }
 
-    return { vram: new SpyroVRAM(vram), textureTable, ground, sky, mobyInstances, portals: [] };
+    return { vram: new SpyroVRAM(vram), textureTable, ground, sky, mobyInstances, portals };
 }

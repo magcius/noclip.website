@@ -23,13 +23,12 @@ TODO
 
 More thoroughly check texture rotation permutations, SWV has some of them wrong. Annoying to check since they're so rare
 Do more spot checking for water detection and transparency modes. It should be mostly right, aside from the opinionated wave animation
-
-Spyro 1
-    Override some of the default moby animation indices (less true to the game but would look better or more as expected)
+Cleanup which moby instances are visible by default and which animations are played
+    These will be opinionated and can be partially disabled with a toggle
 
 Spyro 2
     Stray geometry with scrolling texture in Shady Oasis (???)
-    Mobys (weird model format, extremely dense)
+    Mobys
 
 Spyro 3
     Mushroom Speedway's mushrooms' stem texture has weird transparency bits
@@ -43,7 +42,22 @@ Spyro 3
         when viewing the VRAM in an emulator (enter/leave the manta ray sublevel in desert ruins for an obvious example with
         the water surface texture). The level files aren't big enough to have multiple copies of the entire image VRAM,
         so it's not a complete overwrite
-    Mobys (similar model format as S1?)
+    Title screen (sf7) scene subfile has a shorter header than other levels (no 24 bytes of texture entries at +0x18)
+        Skipping 48 bytes before the moby instance section lands mid-section and logs "Section size too small"
+    Mobys
+        Cutscene mobys?
+        Investigate why some sublevel mobys don't have instances (runtime created?)
+    Portals
+        Homeworld cutscenes (sf58, sf61, sf64, sf67) have portal sections, but their outline points are in a different order
+            (apex first instead of third), so they're skipped for now
+        Ground polygons that straddle a portal plane are split by the depth buffer instead of being drawn wholly over or under it
+            The S3 ground's ordering key isn't decoded yet, so the S1 straddler pass can't be reused
+        The game's sideways visibility bound isn't decoded, frustum culling of the outline stands in for it
+        The front/back side test for one-sided portals is read from the game code but hasn't been checked in game
+        Every portal is drawn open (range 42) and without the opening animation, closed portals in the game draw nothing
+        The modelless c988 moby placed at each portal isn't drawn and its purpose is unknown
+        The shimmer speed assumes the game's frame counter runs at 30 per second
+        Past about 2.3:1 at the game's FOV, the picture runs out and the edges only show the faded background color
 
 Nice to have
 
@@ -192,9 +206,13 @@ class LevelDesc implements SceneDesc {
         let mobyModels = new Map<number, SpyroMobyModel>();
         let sharedMobyModels = new Map<number, SpyroMobyModel>();
         let metalTexture: SpyroTextureData | null = null;
+        const isMainLevel3 = this.gameNumber === 3 && this.subfileID >= 98 && this.subfileID <= 170;
+        const hasMobyModels = this.gameNumber === 1 || isMainLevel3;
+        if (hasMobyModels && mobyInstances.length > 0) {
+            mobyModels = buildSpyroMobyModels(levelFile, rawData.vram, this.gameNumber);
+            metalTexture = parseSpyroMetalTexture(levelFile, rawData.vram, this.gameNumber);
+        }
         if (this.gameNumber === 1 && mobyInstances.length > 0) {
-            mobyModels = buildSpyroMobyModels(levelFile, rawData.vram);
-            metalTexture = parseSpyroMetalTexture(levelFile, rawData.vram);
             const shared = await context.dataShare.ensureObject(`Spyro${this.gameNumber}/SharedMobyModels`, async () => {
                 return new SharedMobyModels(buildSpyroSharedMobyModels(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)));
             });
@@ -357,8 +375,8 @@ const sceneDescs3 = [
     new S3Level(100, "Sunny Villa (Sheila)", 1),
     new S3Level(100, "Sunny Villa (Skateboarding)", 2),
     new S3Level(102, "Cloud Spires"),
-    new S3Level(102, "Cloud Spires (Sublevel 1)", 1),
-    new S3Level(102, "Cloud Spires (Sublevel 2)", 2),
+    new S3Level(102, "Cloud Spires (Sun Minigame)", 1),
+    new S3Level(102, "Cloud Spires (Storm Minigame)", 2),
     new S3Level(104, "Molten Crater"),
     new S3Level(104, "Molten Crater (Sgt. Byrd)", 1),
     new S3Level(104, "Molten Crater (Thieves)", 2),
@@ -377,13 +395,13 @@ const sceneDescs3 = [
     new S3Level(118, "Icy Peak (Ice Skating)", 2),
     new S3Level(120, "Enchanted Towers"),
     new S3Level(120, "Enchanted Towers (Skateboarding)", 1),
-    new S3Level(120, "Enchanted Towers (Sublevel)", 2),
+    new S3Level(120, "Enchanted Towers (Wolf Minigame)", 2),
     new S3Level(122, "Spooky Swamp"),
     new S3Level(122, "Spooky Swamp (Sheila)", 2),
     new S3Level(122, "Spooky Swamp (Boss)", 1),
     new S3Level(124, "Bamboo Terrace"),
     new S3Level(124, "Bamboo Terrace (Bentley)", 2),
-    new S3Level(124, "Bamboo Terrace (Sublevel)", 1),
+    new S3Level(124, "Bamboo Terrace (Boat Minigame)", 1),
     new S3Level(126, "Country Speedway"),
     new S3Level(128, "Sgt. Byrd's Base"),
     new S3Level(130, "Spike's Arena"),
@@ -391,15 +409,15 @@ const sceneDescs3 = [
     "Evening Lake",
     new S3Level(134, "Evening Lake"),
     new S3Level(136, "Frozen Altars"),
-    new S3Level(136, "Frozen Altars (Bentley)", 1),
-    new S3Level(136, "Frozen Altars (Sublevel)", 2),
+    new S3Level(136, "Frozen Altars (Boxing)", 1),
+    new S3Level(136, "Frozen Altars (Hockey)", 2),
     new S3Level(138, "Lost Fleet"),
     new S3Level(138, "Lost Fleet (Submarine)", 1),
     new S3Level(138, "Lost Fleet (Skateboarding)", 2),
     new S3Level(140, "Fireworks Factory"),
     new S3Level(140, "Fireworks Factory (Agent 9)", 2),
     new S3Level(140, "Fireworks Factory (Dragons)", 1),
-    new S3Level(140, "Fireworks Factory (Sublevel)", 3),
+    new S3Level(140, "Fireworks Factory (Enemy Gauntlet)", 3),
     new S3Level(142, "Charmed Ridge"),
     new S3Level(142, "Charmed Ridge (Sgt. Byrd)", 1),
     new S3Level(142, "Charmed Ridge (Beanstalk)", 2),
@@ -417,7 +435,7 @@ const sceneDescs3 = [
     new S3Level(156, "Desert Ruins (Manta Ray)", 2),
     new S3Level(158, "Haunted Tomb"),
     new S3Level(158, "Haunted Tomb (Agent 9)", 2),
-    new S3Level(158, "Haunted Tomb (Sublevel)", 1),
+    new S3Level(158, "Haunted Tomb (Hoverboard)", 1),
     new S3Level(160, "Dino Mines"),
     new S3Level(160, "Dino Mines (Agent 9)", 3),
     new S3Level(160, "Dino Mines (Flooded Tunnel)", 2),
@@ -429,7 +447,7 @@ const sceneDescs3 = [
     new S3Level(170, "Super Bonus Round"),
     new S3Level(170, "Super Bonus Round (Submarine)", 1),
     new S3Level(170, "Super Bonus Round (Rocketboarding)", 2),
-    new S3Level(170, "Super Bonus Round (Sorceress)", 3),
+    new S3Level(170, "Super Bonus Round (Sorceress Rematch)", 3),
     "Cutscenes",
     new S3Level(7, "Title Screen"),
     new S3Level(10, "An Evil Plot Unfolds..."),
@@ -463,7 +481,7 @@ const sceneDescs3 = [
     new S3Level(192, "Charmed Ridge (Beanstalk)"),
     new S3Level(193, "Haunted Tomb"),
     new S3Level(194, "Cloud Spires"),
-    new S3Level(195, "Bamboo Terrace (Sublevel)")
+    new S3Level(195, "Bamboo Terrace (Boat Minigame)")
 ];
 
 export const sceneGroup: SceneGroup = { id: "Spyro1", name: "Spyro the Dragon", sceneDescs };
