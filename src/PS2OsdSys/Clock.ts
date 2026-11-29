@@ -3,7 +3,7 @@ import {lerp, MathConstants, Vec3Zero} from "../MathHelpers";
 import IBIOSScene from "./IBIOSScene";
 import {mat4, vec2, vec3, vec4} from "gl-matrix";
 import {GfxRenderInstList} from "../gfx/render/GfxRenderInstManager";
-import {assert, nArray} from "../util";
+import {assert, assertExists, nArray} from "../util";
 import {
     GfxrAttachmentSlot,
     GfxrGraphBuilder,
@@ -15,6 +15,8 @@ import {
     opaqueBlackFullClearRenderPassDescriptor,
     standardFullClearRenderPassDescriptor
 } from "../gfx/helpers/RenderGraphHelpers";
+import {ResourceID} from "./ResourceIDs";
+import {OpeningModule, OverallOpeningState} from "./Opening";
 
 const scratchVec: vec3 = vec3.create();
 const scratchMtx: mat4 = mat4.create();
@@ -85,6 +87,9 @@ interface StableState {
     minuteProgressUnfilteredUint16: number;
     orbLocalY: number;
     orbAlphaLerp: number;
+    orbMainLerp: number;
+    orbInterpState: OrbInterpState;
+    vignetteLerp: number;
 }
 
 const STABLE_STATE_OPS: StableStateOps<StableState> = {
@@ -105,6 +110,9 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
             minuteProgressUnfilteredUint16: 0,
             orbLocalY: 0,
             orbAlphaLerp: 0,
+            orbMainLerp: 0,
+            orbInterpState: OrbInterpState.Idle,
+            vignetteLerp: 0,
         };
     },
 
@@ -125,6 +133,9 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
         to.minuteProgressUnfilteredUint16 = from.minuteProgressUnfilteredUint16;
         to.orbLocalY = from.orbLocalY;
         to.orbAlphaLerp = from.orbAlphaLerp;
+        to.orbMainLerp = from.orbMainLerp;
+        to.orbInterpState = from.orbInterpState;
+        to.vignetteLerp = from.vignetteLerp;
     },
 
     interpolateStableState: (out: StableState, a: StableState, b: StableState, alpha: number) => {
@@ -144,6 +155,9 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
         out.minuteProgressUnfilteredUint16 = cyclicUInt16Lerp(a.minuteProgressUnfilteredUint16, b.minuteProgressUnfilteredUint16, alpha);
         out.orbLocalY = lerp(a.orbLocalY, b.orbLocalY, alpha);
         out.orbAlphaLerp = lerp(a.orbAlphaLerp, b.orbAlphaLerp, alpha);
+        out.orbMainLerp = lerp(a.orbMainLerp, b.orbMainLerp, alpha);
+        out.orbInterpState = a.orbInterpState;
+        out.vignetteLerp = lerp(a.vignetteLerp, b.vignetteLerp, alpha);
     }
 };
 
@@ -163,6 +177,10 @@ class LerpController {
 
     public getDurationTicks(): number {
         return this.durationTicks;
+    }
+
+    public setDurationTicks(ticks: number): void {
+        this.durationTicks = ticks;
     }
 
     public getCurrentTicks(): number {
@@ -317,9 +335,7 @@ function copyCrystalRenderBlock(to: CrystalRenderBlock, from: CrystalRenderBlock
 }
 
 abstract class BaseRenderObject {
-    protected zOffset: number = 0;
-    public getZOffset(): number { return this.zOffset; }
-
+    public zOffset: number = 0;
     protected setZOffset(objMtx: mat4, viewMtx: mat4) {
         vec3.transformMat4(scratchVec, Vec3Zero, objMtx);
         scratchVec[0] = -scratchVec[0];
@@ -368,15 +384,16 @@ interface RenderPassResolveBinding {
  * Immediate-like render graph abstraction which accumulates render instances and
  * stages resolves and passes per-render-target.
  *
- * The clock renderer uses this to maintain onscreen and offscreen render targets.
+ * The crystal refractive draws use this to maintain onscreen and offscreen render targets.
  * Crystal passes need to flexibly attach offscreen -> offscreen or offscreen -> onscreen.
  * This is difficult to manage directly because the contents of each pass varies
  * due to depth sorting of the crystals with the orb sprites.
  */
-class RenderPassStateTracker {
+class RenderTargetStateTracker {
     private instList: GfxRenderInstList = new GfxRenderInstList();
     private debugName: string = "";
     private resolveBindings: RenderPassResolveBinding[] = [];
+    private hasBeenInitialized: boolean = false;
 
     constructor(private readonly colorTargetID: GfxrRenderTargetID,
                 private readonly depthTargetID: GfxrRenderTargetID,
@@ -387,8 +404,8 @@ class RenderPassStateTracker {
 
     public setDebugName(name: string) { this.debugName = name; }
 
-    public flushRenderPass(builder: GfxrGraphBuilder) {
-        if (this.instList.renderInsts.length === 0)
+    public flushRenderPass(builder: GfxrGraphBuilder, ensureInitialized: boolean = false) {
+        if (this.instList.renderInsts.length === 0 && (!ensureInitialized || this.hasBeenInitialized))
             return;
 
         builder.pushPass((pass) => {
@@ -416,14 +433,16 @@ class RenderPassStateTracker {
                 instList.drawOnPassRenderer(this.biosScene.renderHelper.renderCache, passRenderer);
             });
         });
+
+        this.hasBeenInitialized = true;
     }
 
     public resolveRenderPass(builder: GfxrGraphBuilder): GfxrResolveTextureID {
-        this.flushRenderPass(builder);
+        this.flushRenderPass(builder, true);
         return builder.resolveRenderTarget(this.colorTargetID);
     }
 
-    public resolveFrom(builder: GfxrGraphBuilder, resolveSource: RenderPassStateTracker, bindingName: string) {
+    public resolveFrom(builder: GfxrGraphBuilder, resolveSource: RenderTargetStateTracker, bindingName: string) {
         this.flushRenderPass(builder);
         this.resolveBindings.push({
             bindingName,
@@ -444,6 +463,7 @@ interface OrbLineHistory {
     lastFrame: number,
     translationHistory: vec3[],
     translationHistoryCur: number,
+    firstHistoryCycleFilled: boolean,
     orbLineSegs: vec3[];
     orbLineColorSegs: vec4[];
 }
@@ -453,16 +473,43 @@ function makeOrbLineHistory(): OrbLineHistory {
         lastFrame: -2,
         translationHistory: [],
         translationHistoryCur: -1,
+        firstHistoryCycleFilled: false,
         orbLineSegs: nArray(ORB_LINE_HISTORY_LEN * 2, vec3.create),
         orbLineColorSegs: nArray(ORB_LINE_HISTORY_LEN * 2, vec4.create)
     };
 }
 
 interface ClockDrawParams extends DrawParams {
-    onscreenStateTracker: RenderPassStateTracker,
-    offscreen0StateTracker: RenderPassStateTracker,
-    offscreen1StateTracker: RenderPassStateTracker,
+    /** Final composition (what the user sees) */
+    onscreenStateTracker: RenderTargetStateTracker,
+
+    /** Full crystals (Offscreen 1 refraction source) */
+    offscreen0StateTracker: RenderTargetStateTracker,
+
+    /** Crystal backfaces only (Onscreen refraction source) */
+    offscreen1StateTracker: RenderTargetStateTracker,
+
+    clipFromWorldMatrix: mat4,
+    clipFromWorldMatrixInv: mat4,
 }
+
+const ORB_COLOR: vec4 = [0x30, 0x62, 0x80, 0x3c];
+const ORB_FLYIN_COLORS: vec4[] = [
+    [0x30, 0x62, 0x80, 0x3c],
+    [0x00, 0x80, 0x00, 0x3c],
+    [0x00, 0x80, 0x80, 0x3c],
+    [0x80, 0x00, 0x00, 0x3c],
+    [0x80, 0x00, 0x44, 0x3c],
+    [0x80, 0x44, 0x00, 0x3c],
+    [0x80, 0x80, 0x80, 0x3c]
+];
+
+const BG_BIAS_INTERP_TICKS = 40;
+const CONFIG_CUBES_INTERP_TICKS = 40;
+const SOME_OTHER_INTERP_TICKS = 10;
+const VIGNETTE_INTERP_TICKS = 80;
+const ORB_ALPHA_INTERP_TICKS = 256;
+const CRYSTAL_LENGTH_SCALE_INTERP_TICKS = 1;
 
 export class ClockModule extends BIOSModule<StableState> {
     private frameCounter: number = 0;
@@ -470,9 +517,12 @@ export class ClockModule extends BIOSModule<StableState> {
     private eyeUpDirection: vec3 = vec3.create();
     private cameraPosition: vec3 = vec3.create();
 
-    private orbInterpState: OrbInterpState = OrbInterpState.Idle;
+    private configModeLerp: LerpController = new LerpController(BG_BIAS_INTERP_TICKS + CONFIG_CUBES_INTERP_TICKS + SOME_OTHER_INTERP_TICKS);
+    private vignetteLerp: LerpController = new LerpController(VIGNETTE_INTERP_TICKS);
+    private orbInterpMidTriggerOffset = this.vignetteLerp.getDurationTicks();
+    private perOrbInterp: number[] = nArray(NUM_ORBS, () => 0);
 
-    private bgColorBiasLerp: LerpController = new LerpController(40);
+    private bgColorBiasLerp: LerpController = new LerpController(BG_BIAS_INTERP_TICKS);
 
     private conditionallyIncreaseBGBias() {
         if (this.bgColorBiasLerp.isInState(LerpState.DoneDecreasing)) {
@@ -640,8 +690,8 @@ export class ClockModule extends BIOSModule<StableState> {
         this.tickClockCrystalColors();
     }
 
-    private orbAlphaLerp: LerpController = new LerpController(256);
-    private crystalLengthScaleLerp: LerpController = new LerpController(1);
+    private orbAlphaLerp: LerpController = new LerpController(ORB_ALPHA_INTERP_TICKS);
+    private crystalLengthScaleLerp: LerpController = new LerpController(CRYSTAL_LENGTH_SCALE_INTERP_TICKS);
     private tickClockProgress() {
         this.orbAlphaLerp.tick();
         this.tickStableState.orbAlphaLerp = this.orbAlphaLerp.getFloatValue();
@@ -659,6 +709,65 @@ export class ClockModule extends BIOSModule<StableState> {
                 crystalState.crystalFillInterp = 0;
             }
             crystalState.crystalLengthScale = this.crystalLengthScaleLerp.lerpValue(128) / 128;
+        }
+    }
+
+    private conditionalVignetteStartIncreasing() {
+        if (this.vignetteLerp.isInState(LerpState.DoneDecreasing)) {
+            this.vignetteLerp.conditionallyStartIncreasing();
+        }
+    }
+
+    private conditionalVignetteStartDecreasing() {
+        if (this.vignetteLerp.isInState(LerpState.DoneIncreasing)) {
+            this.vignetteLerp.conditionallyStartDecreasing();
+        }
+    }
+
+    private tickFadeToBlack() {
+        this.vignetteLerp.tick();
+        this.tickStableState.vignetteLerp = this.vignetteLerp.getFloatValue();
+    }
+
+    private setClockOrbInterpState(state: OrbInterpState) {
+        this.tickStableState.orbInterpState = state;
+        switch (state) {
+            case OrbInterpState.Idle:
+                break;
+            case OrbInterpState.Increasing:
+                this.tickStableState.orbMainLerp = 0;
+                break;
+            case OrbInterpState.IncreasingWithTrigger:
+                this.tickStableState.orbMainLerp = 0;
+                break;
+            case OrbInterpState.Decreasing:
+                this.tickStableState.orbMainLerp = 128;
+                this.conditionalVignetteStartDecreasing();
+                break;
+            case OrbInterpState.Four:
+                this.tickStableState.orbMainLerp = 0;
+                break;
+        }
+    }
+
+    private tickClockOrbInterp() {
+        if (this.tickStableState.orbInterpState !== OrbInterpState.Idle) {
+            if (this.tickStableState.orbInterpState === OrbInterpState.Increasing || this.tickStableState.orbInterpState === OrbInterpState.IncreasingWithTrigger) {
+                ++this.tickStableState.orbMainLerp;
+                if (this.tickStableState.orbMainLerp > 128) {
+                    this.tickStableState.orbMainLerp = 128;
+                    this.tickStableState.orbInterpState = OrbInterpState.Idle;
+                }
+            } else if (this.tickStableState.orbInterpState === OrbInterpState.Decreasing) {
+                --this.tickStableState.orbMainLerp;
+                if (this.tickStableState.orbMainLerp < 0) {
+                    this.tickStableState.orbMainLerp = 0;
+                }
+            }
+        }
+        if (this.tickStableState.orbInterpState === OrbInterpState.IncreasingWithTrigger &&
+            this.tickStableState.orbMainLerp == 128 - this.orbInterpMidTriggerOffset) {
+            this.conditionalVignetteStartIncreasing();
         }
     }
 
@@ -684,6 +793,9 @@ export class ClockModule extends BIOSModule<StableState> {
             } else {
                 vec4.set(this.tickStableState.crystalStates[i].refractionRGBA, 0x80, 0x80, 0x80, 0x80);
             }
+        }
+        for (let i = 0; i < NUM_ORBS; ++i) {
+            this.perOrbInterp[i] = (Math.random() * 0xffff) >>> 0;
         }
         this.initOrbAlphaLerp();
     }
@@ -713,11 +825,17 @@ export class ClockModule extends BIOSModule<StableState> {
     private updateClockFromLatestRTC(frameTime: number | null) {
         const date = new Date();
         let subMsRemainder = 0;
+        // Frame time provides the primary timing source for stability and precision of the animation.
         if (frameTime !== null) {
+            // If frame time drifts from real time by more than 100ms, force re-lock.
+            if (this.rtcFrameTimeDelta !== null && Math.abs(this.rtcFrameTimeDelta + frameTime - date.getTime()) > 100)
+                this.rtcFrameTimeDelta = null;
+            // Lock delta between frame time and real time.
             if (this.rtcFrameTimeDelta === null)
                 this.rtcFrameTimeDelta = date.getTime() - frameTime;
             const frameLockedTime = this.rtcFrameTimeDelta + frameTime;
             date.setTime(frameLockedTime);
+            // Frame time provides sub-ms precision, so make sure this gets added back in for clock animation.
             subMsRemainder = frameLockedTime - date.getTime();
         }
         this.currentHours = date.getHours();
@@ -806,7 +924,7 @@ export class ClockModule extends BIOSModule<StableState> {
     private updateRenderObjects(viewMatrix: mat4) {
         this.updateRenderCrystals(viewMatrix);
         this.updateRenderOrbs(viewMatrix);
-        this.sortedRenderObjects.sort((a, b) => a.getZOffset() - b.getZOffset());
+        this.sortedRenderObjects.sort((a, b) => a.zOffset - b.zOffset);
     }
 
     private drawRefractivePass(clockDrawParams: ClockDrawParams, withCrystals: boolean) {
@@ -868,41 +986,92 @@ export class ClockModule extends BIOSModule<StableState> {
     }
 
     private orbLineHistory: OrbLineHistory[] = nArray(NUM_ORBS, makeOrbLineHistory);
+    private useOrbColor: vec4 = vec4.create();
+    private useOrbPos: vec3 = vec3.create();
+    private orbWorldPos: vec4 = vec4.create();
+    private orbClipPos: vec4 = vec4.create();
     private drawOrb(clockDrawParams: ClockDrawParams, object: OrbRenderObject) {
-        mat4.getTranslation(scratchVec, object.block.objMtx);
+        mat4.getTranslation(this.useOrbPos, object.block.objMtx);
 
-        const orbColor: vec4 = [0x30, 0x62, 0x80, 0x3c];
+        let orbInterpIdx = 0;
+        let wantsFlyIn = true;
+        const doOrbFlyIn = true; // DAT_001f05ec == 1
+        if (this.drawStableState.orbInterpState === OrbInterpState.IncreasingWithTrigger && doOrbFlyIn) {
+            orbInterpIdx = object.orbIdx;
+        } else if (this.drawStableState.orbInterpState !== OrbInterpState.IncreasingWithTrigger) {
+            if (this.drawStableState.orbInterpState !== OrbInterpState.Decreasing || object.orbIdx != 0)
+                wantsFlyIn = false;
+        }
 
-        clockDrawParams.onscreenStateTracker.setDebugName("Orb Onscreen");
-        this.biosScene.clockOrbSpriteGeometry.draw(this.biosScene, clockDrawParams.onscreenStateTracker.getInstList(),
-            scratchVec, orbColor, [0x80, 0x80, 0x80, 0x80]);
+        if (wantsFlyIn) {
+            const perOrbInterp = this.perOrbInterp[orbInterpIdx];
+            const radialInterp = Math.sin(this.drawStableState.orbMainLerp * Math.PI / 2 / 128);
+            const xScreenBias = Math.cos(perOrbInterp * MathConstants.TAU / 0xffff) * (1 - radialInterp);
+            const yScreenBias = Math.sin(perOrbInterp * MathConstants.TAU / 0xffff) * (1 - radialInterp);
+            const modifyPosInClipSpace = (modFunc: (clipPos: vec4) => void) => {
+                vec4.set(this.orbWorldPos, this.useOrbPos[0], this.useOrbPos[1], this.useOrbPos[2], 1);
+                vec4.transformMat4(this.orbClipPos, this.orbWorldPos, clockDrawParams.clipFromWorldMatrix);
+                modFunc(this.orbClipPos);
+                vec4.transformMat4(this.orbWorldPos, this.orbClipPos, clockDrawParams.clipFromWorldMatrixInv);
+                vec3.set(this.useOrbPos, this.orbWorldPos[0], this.orbWorldPos[1], this.orbWorldPos[2]);
+            };
+            if (this.drawStableState.orbInterpState === OrbInterpState.IncreasingWithTrigger) {
+                modifyPosInClipSpace((clipPos: vec4) => {
+                    clipPos[0] += xScreenBias * clipPos[3];
+                    clipPos[1] += yScreenBias * clipPos[3];
+                });
+            } else if (this.drawStableState.orbInterpState === OrbInterpState.Decreasing) {
+                modifyPosInClipSpace((clipPos: vec4) => {
+                    clipPos[0] *= this.drawStableState.orbMainLerp / 128;
+                    clipPos[1] *= this.drawStableState.orbMainLerp / 128;
+                    clipPos[0] += xScreenBias * 1.5 * clipPos[3];
+                    clipPos[1] += yScreenBias * 1.5 * clipPos[3];
+                });
+            }
+        }
 
-        const orbColorOffscreen: vec4 = orbColor;
-        orbColorOffscreen[3] = 0x80;
+        if (this.drawStableState.orbInterpState === OrbInterpState.Decreasing && object.orbIdx === 0) {
+            vec4.lerp(this.useOrbColor, ORB_FLYIN_COLORS[0], ORB_COLOR, this.drawStableState.orbMainLerp / 128);
+        } else if (this.drawStableState.orbInterpState === OrbInterpState.IncreasingWithTrigger) {
+            vec4.lerp(this.useOrbColor, ORB_FLYIN_COLORS[object.orbIdx], ORB_COLOR, this.drawStableState.orbMainLerp / 128);
+        } else {
+            vec4.copy(this.useOrbColor, ORB_COLOR);
+        }
 
-        clockDrawParams.offscreen0StateTracker.setDebugName("Orb Offscreen");
-        this.biosScene.clockOrbSpriteGeometry.draw(this.biosScene, clockDrawParams.offscreen0StateTracker.getInstList(),
-            scratchVec, orbColorOffscreen, [0xff, 0xff, 0xff, 0x80]);
+        this.useOrbColor[3] *= this.drawStableState.orbAlphaLerp;
 
         const lineHistory = this.orbLineHistory[object.orbIdx];
 
+        // Update line history buffer regulated by 60Hz frames.
+        // This is a 15Hz buffer in the original (add one skip three).
+        // Creative liberty has been taken to update every 60Hz;
+        // resulting in better curves at HD resolutions.
         if (lineHistory.lastFrame !== this.drawStableState.frameCounter >>> 0) {
             lineHistory.lastFrame = this.drawStableState.frameCounter >>> 0;
 
-            // Update line history buffer regulated by 60Hz frames.
             if (lineHistory.translationHistory.length === 0) {
                 lineHistory.translationHistory = nArray(ORB_LINE_HISTORY_LEN, vec3.create);
                 for (let h = 0; h < ORB_LINE_HISTORY_LEN; ++h) {
-                    vec3.copy(lineHistory.translationHistory[h], scratchVec);
+                    vec3.copy(lineHistory.translationHistory[h], this.useOrbPos);
                 }
                 lineHistory.translationHistoryCur = 0;
+                lineHistory.firstHistoryCycleFilled = false;
             } else {
-                vec3.copy(lineHistory.translationHistory[lineHistory.translationHistoryCur], scratchVec);
+                vec3.copy(lineHistory.translationHistory[lineHistory.translationHistoryCur], this.useOrbPos);
             }
 
+            // This is handled differently than the original.
+            // Instead of an alternate loop that iterates a subset of the history buffer to begin,
+            // the buffer is kept fixed-length and alpha is scaled to hide the extra line segments.
+            const historyAlphaScale = !lineHistory.firstHistoryCycleFilled
+                ? ORB_LINE_HISTORY_LEN / lineHistory.translationHistoryCur
+                : 1.0;
+
             for (let h = 0; h < ORB_LINE_HISTORY_LEN - 1; ++h) {
-                const rh0 = ORB_LINE_HISTORY_LEN - h - 1;
-                const rh1 = ORB_LINE_HISTORY_LEN - h - 2;
+                const rh0 = (ORB_LINE_HISTORY_LEN - h - 1) * historyAlphaScale;
+                const rh1 = (ORB_LINE_HISTORY_LEN - h - 2) * historyAlphaScale;
+                // These values are scaled differently from the original to distribute values
+                // over the larger 60Hz update buffer.
                 const alpha0 = Math.max(0, 128 - rh0 * 2 / 3) / 128;
                 const alpha1 = Math.max(0, 128 - rh1 * 2 / 3) / 128;
                 const sourceIdx = (lineHistory.translationHistoryCur + 1 + h) % ORB_LINE_HISTORY_LEN;
@@ -910,25 +1079,37 @@ export class ClockModule extends BIOSModule<StableState> {
                 const outIdx = h * 2;
                 vec3.copy(lineHistory.orbLineSegs[outIdx], lineHistory.translationHistory[sourceIdx]);
                 vec3.copy(lineHistory.orbLineSegs[outIdx + 1], lineHistory.translationHistory[nextSourceIdx]);
-                lineHistory.orbLineColorSegs[outIdx][0] = orbColor[0] * alpha0 * alpha0 * alpha0 * alpha0 / 128;
-                lineHistory.orbLineColorSegs[outIdx][1] = orbColor[1] * alpha0 * alpha0 / 128;
-                lineHistory.orbLineColorSegs[outIdx][2] = orbColor[2] * alpha0 / 128;
-                lineHistory.orbLineColorSegs[outIdx][3] = alpha0;
-                lineHistory.orbLineColorSegs[outIdx + 1][0] = orbColor[0] * alpha1 * alpha1 * alpha1 * alpha1 / 128;
-                lineHistory.orbLineColorSegs[outIdx + 1][1] = orbColor[1] * alpha1 * alpha1 / 128;
-                lineHistory.orbLineColorSegs[outIdx + 1][2] = orbColor[2] * alpha1 / 128;
-                lineHistory.orbLineColorSegs[outIdx + 1][3] = alpha1;
+                lineHistory.orbLineColorSegs[outIdx][0] = this.useOrbColor[0] * alpha0 * alpha0 * alpha0 * alpha0 / 128;
+                lineHistory.orbLineColorSegs[outIdx][1] = this.useOrbColor[1] * alpha0 * alpha0 / 128;
+                lineHistory.orbLineColorSegs[outIdx][2] = this.useOrbColor[2] * alpha0 / 128;
+                lineHistory.orbLineColorSegs[outIdx][3] = alpha0 * this.drawStableState.orbAlphaLerp;
+                lineHistory.orbLineColorSegs[outIdx + 1][0] = this.useOrbColor[0] * alpha1 * alpha1 * alpha1 * alpha1 / 128;
+                lineHistory.orbLineColorSegs[outIdx + 1][1] = this.useOrbColor[1] * alpha1 * alpha1 / 128;
+                lineHistory.orbLineColorSegs[outIdx + 1][2] = this.useOrbColor[2] * alpha1 / 128;
+                lineHistory.orbLineColorSegs[outIdx + 1][3] = alpha1 * this.drawStableState.orbAlphaLerp;
             }
 
             lineHistory.translationHistoryCur = (lineHistory.translationHistoryCur + 1) % ORB_LINE_HISTORY_LEN;
+            if (lineHistory.translationHistoryCur === 0)
+                lineHistory.firstHistoryCycleFilled = true;
         } else {
             // For intermediate frames, use the latest translation on the final segment.
             const outIdx = (ORB_LINE_HISTORY_LEN - 2) * 2;
-            vec3.copy(lineHistory.orbLineSegs[outIdx + 1], scratchVec);
+            vec3.copy(lineHistory.orbLineSegs[outIdx + 1], this.useOrbPos);
         }
 
+        clockDrawParams.onscreenStateTracker.setDebugName("Orb Onscreen");
         this.biosScene.linesGeometry.draw(this.biosScene, clockDrawParams.onscreenStateTracker.getInstList(), lineHistory.orbLineSegs, lineHistory.orbLineColorSegs);
+        this.biosScene.clockOrbSpriteGeometry.draw(this.biosScene, clockDrawParams.onscreenStateTracker.getInstList(),
+            this.useOrbPos, this.useOrbColor, [0x80, 0x80, 0x80, 0x80 * this.drawStableState.orbAlphaLerp]);
+
+        // Boost the intensity of orbs in the offscreen buffer to appear brighter through crystals.
+        this.useOrbColor[3] = 0x80;
+
+        clockDrawParams.offscreen0StateTracker.setDebugName("Orb Offscreen");
         this.biosScene.linesGeometry.draw(this.biosScene, clockDrawParams.offscreen0StateTracker.getInstList(), lineHistory.orbLineSegs, lineHistory.orbLineColorSegs);
+        this.biosScene.clockOrbSpriteGeometry.draw(this.biosScene, clockDrawParams.offscreen0StateTracker.getInstList(),
+            this.useOrbPos, this.useOrbColor, [0xff, 0xff, 0xff, 0x80 * this.drawStableState.orbAlphaLerp]);
     }
 
     private topCrystalInnerMtx: mat4 = mat4.create();
@@ -1037,15 +1218,82 @@ export class ClockModule extends BIOSModule<StableState> {
         }
     }
 
-    protected stableTick(time: number) {
+    private startSysConfig() {
+        if (this.configModeLerp.isInState(LerpState.DoneDecreasing)) {
+            this.configModeLerp.setDurationTicks(BG_BIAS_INTERP_TICKS + CONFIG_CUBES_INTERP_TICKS + SOME_OTHER_INTERP_TICKS);
+            this.configModeLerp.conditionallyStartIncreasing();
+            this.conditionalVignetteStartDecreasing();
+            this.conditionallyIncreaseBGBias();
+            this.conditionallyStartCrystalGrow();
+        }
+    }
+
+    private endSysConfig() {
+        if (this.configModeLerp.isInState(LerpState.DoneIncreasing)) {
+            this.configModeLerp.conditionallyStartDecreasing();
+        }
+    }
+
+    private setSysConfig() {
+        if (this.tickStableState.orbInterpState !== OrbInterpState.Idle)
+            return;
+        if (this.configModeLerp.isInState(LerpState.DoneDecreasing) && this.biosScene.wantsShowClockCrystals) {
+            this.startSysConfig();
+        } else if (this.configModeLerp.isInState(LerpState.DoneIncreasing) && !this.biosScene.wantsShowClockCrystals)
+            this.endSysConfig();
+    }
+
+    private tickConfigScreen() {
+        this.configModeLerp.tick();
+        const curTicks = this.configModeLerp.getCurrentTicks();
+        if (this.configModeLerp.isInState(LerpState.Increasing)) {
+            if (curTicks === BG_BIAS_INTERP_TICKS) {
+                // Conditional start config cubes increasing
+            }
+        } else if (this.configModeLerp.isInState(LerpState.Decreasing)) {
+            if (this.configModeLerp.getDurationTicks() - curTicks === SOME_OTHER_INTERP_TICKS) {
+                // Conditional start config cubes decreasing
+            }
+            if (curTicks === BG_BIAS_INTERP_TICKS + CONFIG_CUBES_INTERP_TICKS) {
+                this.conditionalVignetteStartIncreasing();
+            } else if (curTicks === BG_BIAS_INTERP_TICKS) {
+                this.conditionallyDecreaseBGBias();
+            } else if (curTicks === CRYSTAL_LENGTH_SCALE_INTERP_TICKS) {
+                this.conditionallyStartCrystalShrink();
+            }
+        }
+
+        this.setSysConfig();
+    }
+
+    protected stableTick(time: number): BIOSModule<any> {
         this.tickStableState.frameCounter = this.frameCounter;
 
-        this.frameCounter += 1;
+        if (this.frameCounter !== 0) {
+            if (this.tickStableState.orbInterpState === OrbInterpState.Idle) {
+                if (this.biosScene.wantsNextSceneState) {
+                    this.biosScene.wantsNextSceneState = false;
+                    if (this.biosScene.osdSnd) {
+                        this.biosScene.osdSnd.stopSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDCLOKS)), 0xf);
+                    }
+                    this.setClockOrbInterpState(OrbInterpState.Decreasing);
+                }
+            } else if (this.tickStableState.orbMainLerp <= 0) {
+                return new OpeningModule(this.biosScene, OverallOpeningState.OpeningScreen);
+            }
+        }
 
         this.tickClockProgress();
         this.tickDisplayModeInterp();
         this.tickBG();
+        this.tickClockOrbInterp();
+        this.tickFadeToBlack();
+        this.tickConfigScreen();
         this.updateClockFromLatestRTC(time);
+
+        this.frameCounter += 1;
+
+        return this;
     }
 
     public draw(params: DrawParams) {
@@ -1060,18 +1308,23 @@ export class ClockModule extends BIOSModule<StableState> {
         const offscreen1ColorTargetID = params.builder.createRenderTargetID(offscreenColorDesc, 'Offscreen 1 Color');
         const offscreen1DepthTargetID = params.builder.createRenderTargetID(offscreenDepthDesc, 'Offscreen 1 Depth');
 
-        const offscreen0StateTracker = new RenderPassStateTracker(offscreen0ColorTargetID, offscreen0DepthTargetID, this.biosScene);
-        const offscreen1StateTracker = new RenderPassStateTracker(offscreen1ColorTargetID, offscreen1DepthTargetID, this.biosScene);
-        const onscreenStateTracker = new RenderPassStateTracker(params.mainColorTargetID, params.mainDepthTargetID, this.biosScene);
+        const offscreen0StateTracker = new RenderTargetStateTracker(offscreen0ColorTargetID, offscreen0DepthTargetID, this.biosScene);
+        const offscreen1StateTracker = new RenderTargetStateTracker(offscreen1ColorTargetID, offscreen1DepthTargetID, this.biosScene);
+        const onscreenStateTracker = new RenderTargetStateTracker(params.mainColorTargetID, params.mainDepthTargetID, this.biosScene);
 
+        const clipFromWorldMatrixInv = mat4.create();
+        mat4.invert(clipFromWorldMatrixInv, params.viewerInput.camera.clipFromWorldMatrix);
         const clockDrawParams: ClockDrawParams = {
             ...params,
             onscreenStateTracker,
             offscreen0StateTracker,
-            offscreen1StateTracker
+            offscreen1StateTracker,
+            clipFromWorldMatrix: params.viewerInput.camera.clipFromWorldMatrix,
+            clipFromWorldMatrixInv
         };
 
-        this.drawBG(clockDrawParams);
+        if (this.drawStableState.orbInterpState === OrbInterpState.Idle)
+            this.drawBG(clockDrawParams);
 
         this.updateRenderObjects(params.viewerInput.camera.viewMatrix);
 
@@ -1081,6 +1334,26 @@ export class ClockModule extends BIOSModule<StableState> {
         onscreenStateTracker.flushRenderPass(params.builder);
 
         this.drawReflectivePass(clockDrawParams, withCrystals);
+
+        const vignetteLerp = this.drawStableState.vignetteLerp;
+        const wantsVignette = this.drawStableState.orbInterpState === OrbInterpState.Idle && vignetteLerp !== 0;
+        const fadeToBlackLerp = this.drawStableState.orbMainLerp / 128;
+        const wantsFadeToBlack = fadeToBlackLerp !== 1;
+        if (wantsVignette || wantsFadeToBlack) {
+            clockDrawParams.builder.pushPass((pass) => {
+                pass.setDebugName(`Vignette and Fade To Black`);
+                pass.attachRenderTargetID(GfxrAttachmentSlot.Color0, clockDrawParams.mainColorTargetID);
+                pass.attachRenderTargetID(GfxrAttachmentSlot.DepthStencil, clockDrawParams.mainDepthTargetID);
+                const instList = new GfxRenderInstList();
+                if (wantsVignette)
+                    this.biosScene.clockVignetteGeometry.draw(this.biosScene, instList, 15, vignetteLerp);
+                if (wantsFadeToBlack)
+                    this.biosScene.fullscreenColorGeometry.draw(this.biosScene, instList, [0, 0, 0, 1 - fadeToBlackLerp])
+                pass.exec((passRenderer, scope) => {
+                    instList.drawOnPassRenderer(this.biosScene.renderHelper.renderCache, passRenderer);
+                });
+            });
+        }
     }
 
     public updateCameraMatrix(cameraMatrix: mat4, roll: boolean) {
@@ -1088,8 +1361,12 @@ export class ClockModule extends BIOSModule<StableState> {
         mat4.targetTo(cameraMatrix, this.cameraPosition, scratchVec, roll ? this.eyeUpDirection : [0, 1, 0]);
     }
 
+    public override onOsdSndReady() {
+        this.biosScene.osdSnd!.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDCLOKS)));
+    }
+
     constructor(biosScene: IBIOSScene) {
-        super(biosScene, STABLE_STATE_OPS);
+        super(biosScene, STABLE_STATE_OPS, 0.7813779543);
         vec3.set(this.eyeDirection, 0, 0, 1);
         vec3.set(this.eyeUpDirection, 0, 1, 0);
         vec3.set(this.cameraPosition, 0, 0, -103);
@@ -1097,7 +1374,8 @@ export class ClockModule extends BIOSModule<StableState> {
         this.initClockProgress();
 
         // TODO: remove test
-        this.conditionallyIncreaseBGBias();
-        this.conditionallyStartCrystalGrow();
+        //this.conditionallyIncreaseBGBias();
+        //this.conditionallyStartCrystalGrow();
+        this.setClockOrbInterpState(OrbInterpState.IncreasingWithTrigger);
     }
 }

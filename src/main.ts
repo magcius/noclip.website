@@ -1125,7 +1125,7 @@ class Main {
                         // Apply AudioContext if we started successfully otherwise close it.
                         if (success)
                             this.applyAudioContext(audioContext);
-                        else
+                        else if (audioContext.state !== "closed")
                             this.audioContextClosePromise = audioContext.close();
                         resolve();
                     };

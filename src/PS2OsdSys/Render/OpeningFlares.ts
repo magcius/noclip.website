@@ -43,8 +43,9 @@ out vec4 v_Color;
 out vec2 v_TexCoord;
 
 void main() {
-    vec3 t_PositionWorld = u_FlarePos[gl_InstanceID].xyz + a_Position.xyz;
-    gl_Position = UnpackMatrix(u_ClipFromWorld) * vec4(t_PositionWorld, 1.0f);
+    vec3 t_FlareViewPos = (UnpackMatrix(u_ViewFromWorld) * vec4(u_FlarePos[gl_InstanceID].xyz, 1.0f)).xyz;
+    vec3 t_VertViewPos = t_FlareViewPos + a_Position;
+    gl_Position = UnpackMatrix(u_ClipFromView) * vec4(t_VertViewPos, 1.0f);
     if (gl_VertexID < 4) {
         // Color part
         v_Color.rgb = u_FlareColor[gl_InstanceID / ${NUM_FLARE_OVERDRAWS}].rgb * 0.5f;

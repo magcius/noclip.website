@@ -2,7 +2,7 @@ import BaseDSP from "./BaseDSP";
 import { assert, assertExists, nArray } from "../../util";
 import { IS_DEVELOPMENT } from "../../BuildVersion";
 import {SceneAudioContext} from "../../viewer";
-import {lerp} from "../../MathHelpers";
+import {clamp, lerp} from "../../MathHelpers";
 
 /**
  * volMode === SPU_VOICE_DIRECT: [-0x4000,0x3fff]
@@ -274,13 +274,14 @@ interface SPUVoice {
     index: number;
     sourceNode: AudioBufferSourceNode | null;
     adsrGainNode: GainNode | null;
-    keyOnGainEvents: GainEvent[];
+    keyGainEvents: GainEvent[];
     leftGainNode: GainNode;
     rightGainNode: GainNode;
     channelMergerNode: ChannelMergerNode;
     addr: SampleBufferAndOffset | null;
     pitch: number;
     adsr: ADSRRegisters;
+    centerNote: number;
     keyOn: boolean;
 }
 
@@ -355,13 +356,14 @@ export abstract class SPU2 extends BaseDSP {
             index,
             sourceNode: null,
             adsrGainNode: null,
-            keyOnGainEvents: [],
+            keyGainEvents: [],
             leftGainNode,
             rightGainNode,
             channelMergerNode,
             addr: null,
             pitch: 1.0,
             adsr: makeADSRRegisters(),
+            centerNote: 0xC000,
             keyOn: false,
         };
     }
@@ -645,6 +647,9 @@ export abstract class SPU2 extends BaseDSP {
     }
 
     private static _scheduleKeyOnADSR(time: number, voice: SPUVoice) {
+        if (!voice.adsrGainNode)
+            return;
+
         const adsr = voice.adsr;
         const state: EnvelopeState = {
             voice,
@@ -654,8 +659,8 @@ export abstract class SPU2 extends BaseDSP {
             needsCancel: false
         };
 
-        voice.keyOnGainEvents.length = 0;
-        insertGainEvent(voice.keyOnGainEvents, {
+        voice.keyGainEvents.length = 0;
+        insertGainEvent(voice.keyGainEvents, {
             type: GainEventType.SetValueAtTime,
             value: 0,
             targetValue: 0,
@@ -664,7 +669,7 @@ export abstract class SPU2 extends BaseDSP {
         });
 
         SPU2.debugVoice(voice, `  [ADSR][Attack]`);
-        SPU2._scheduleRampTo(time, voice.adsrGainNode!, voice.keyOnGainEvents, state, 0x7fff, adsr.ar & 0x7f, 0x7f, RateDirection.Increasing, adsr.ar_m, false);
+        SPU2._scheduleRampTo(time, voice.adsrGainNode, voice.keyGainEvents, state, 0x7fff, adsr.ar & 0x7f, 0x7f, RateDirection.Increasing, adsr.ar_m, false);
         if (state.complete) {
             assert(state.sample !== 0, `Key-on for voice ${voice.index} didn't seem to schedule anything`);
             return;
@@ -672,7 +677,7 @@ export abstract class SPU2 extends BaseDSP {
 
         SPU2.debugVoice(voice, `  [ADSR][Decay]`);
         const decayTarget = Math.min((adsr.sl + 1) * 0x800, 0x7fff);
-        SPU2._scheduleRampTo(time, voice.adsrGainNode!, voice.keyOnGainEvents, state, decayTarget, (adsr.dr & 0xf) << 2, 0x1f << 2, RateDirection.Decreasing, RateMode.Exponential, false);
+        SPU2._scheduleRampTo(time, voice.adsrGainNode, voice.keyGainEvents, state, decayTarget, (adsr.dr & 0xf) << 2, 0x1f << 2, RateDirection.Decreasing, RateMode.Exponential, false);
         if (state.complete) {
             assert(state.sample !== 0, `Key-on for voice ${voice.index} didn't seem to schedule anything`);
             return;
@@ -680,15 +685,18 @@ export abstract class SPU2 extends BaseDSP {
 
         SPU2.debugVoice(voice, `  [ADSR][Sustain]`);
         const sustainTarget = adsr.sr_s === RateDirection.Increasing ? 0x7fff : 0x0;
-        SPU2._scheduleRampTo(time, voice.adsrGainNode!, voice.keyOnGainEvents, state, sustainTarget, adsr.sr & 0x7f, 0x7f, adsr.sr_s, adsr.sr_m, false);
+        SPU2._scheduleRampTo(time, voice.adsrGainNode, voice.keyGainEvents, state, sustainTarget, adsr.sr & 0x7f, 0x7f, adsr.sr_s, adsr.sr_m, false);
 
-        assert(state.sample !== 0, `Key-on for voice ${voice.index} didn't seem to schedule anything`);
+        //assert(state.sample !== 0, `Key-on for voice ${voice.index} didn't seem to schedule anything`);
     }
 
     private static _scheduleKeyOffADSR(time: number, voice: SPUVoice) {
+        if (!voice.adsrGainNode)
+            return;
+
         const adsr = voice.adsr;
 
-        const [level, cancelIdx, cancelWithRamp] = findGainValueAtTime(voice.keyOnGainEvents, time);
+        const [level, cancelIdx, cancelWithRamp] = findGainValueAtTime(voice.keyGainEvents, time);
 
         const state: EnvelopeState = {
             voice,
@@ -700,19 +708,88 @@ export abstract class SPU2 extends BaseDSP {
 
         SPU2.debugVoice(voice, `  [ADSR][CancelAndHold]`);
         if (cancelWithRamp)
-            voice.adsrGainNode!.gain.linearRampToValueAtTime(level, time);
+            voice.adsrGainNode.gain.linearRampToValueAtTime(level, time);
         else
-            voice.adsrGainNode!.gain.setValueAtTime(level, time);
+            voice.adsrGainNode.gain.setValueAtTime(level, time);
         if (cancelIdx !== -1)
-            voice.adsrGainNode!.gain.cancelScheduledValues(voice.keyOnGainEvents[cancelIdx].time);
+            voice.adsrGainNode.gain.cancelScheduledValues(voice.keyGainEvents[cancelIdx].time);
+
+        voice.keyGainEvents.length = 0;
+        insertGainEvent(voice.keyGainEvents, {
+            type: GainEventType.SetValueAtTime,
+            value: level,
+            targetValue: 0,
+            time,
+            timeConstant: 0
+        });
 
         SPU2.debugVoice(voice, `  [ADSR][Release]`);
-        SPU2._scheduleRampTo(time, voice.adsrGainNode!, null, state, 0, (adsr.rr & 0x1f) << 2, 0x1f << 2, RateDirection.Decreasing, adsr.rr_m, false);
+        SPU2._scheduleRampTo(time, voice.adsrGainNode, voice.keyGainEvents, state, 0, (adsr.rr & 0x1f) << 2, 0x1f << 2, RateDirection.Decreasing, adsr.rr_m, false);
 
-        assert(state.sample !== 0, `Key-off for voice ${voice.index} didn't seem to schedule anything`);
+        //assert(state.sample !== 0, `Key-off for voice ${voice.index} didn't seem to schedule anything`);
+    }
+
+    static readonly SPU_NTABLE = [
+        0x8000, 0x879C, 0x8FAC, 0x9837,
+        0xA145, 0xAADC, 0xB504, 0xBFC8,
+        0xCB2F, 0xD744, 0xE411, 0xF1A1
+    ];
+
+    static readonly SPU_FTABLE = [
+        0x8000, 0x800E, 0x801D, 0x802C,
+        0x803B, 0x804A, 0x8058, 0x8067,
+        0x8076, 0x8085, 0x8094, 0x80A3,
+        0x80B1, 0x80C0, 0x80CF, 0x80DE,
+        0x80ED, 0x80FC, 0x810B, 0x811A,
+        0x8129, 0x8138, 0x8146, 0x8155,
+        0x8164, 0x8173, 0x8182, 0x8191,
+        0x81A0, 0x81AF, 0x81BE, 0x81CD,
+        0x81DC, 0x81EB, 0x81FA, 0x8209,
+        0x8218, 0x8227, 0x8236, 0x8245,
+        0x8254, 0x8263, 0x8272, 0x8282,
+        0x8291, 0x82A0, 0x82AF, 0x82BE,
+        0x82CD, 0x82DC, 0x82EB, 0x82FA,
+        0x830A, 0x8319, 0x8328, 0x8337,
+        0x8346, 0x8355, 0x8364, 0x8374,
+        0x8383, 0x8392, 0x83A1, 0x83B0,
+        0x83C0, 0x83CF, 0x83DE, 0x83ED,
+        0x83FD, 0x840C, 0x841B, 0x842A,
+        0x843A, 0x8449, 0x8458, 0x8468,
+        0x8477, 0x8486, 0x8495, 0x84A5,
+        0x84B4, 0x84C3, 0x84D3, 0x84E2,
+        0x84F1, 0x8501, 0x8510, 0x8520,
+        0x852F, 0x853E, 0x854E, 0x855D,
+        0x856D, 0x857C, 0x858B, 0x859B,
+        0x85AA, 0x85BA, 0x85C9, 0x85D9,
+        0x85E8, 0x85F8, 0x8607, 0x8617,
+        0x8626, 0x8636, 0x8645, 0x8655,
+        0x8664, 0x8674, 0x8683, 0x8693,
+        0x86A2, 0x86B2, 0x86C1, 0x86D1,
+        0x86E0, 0x86F0, 0x8700, 0x870F,
+        0x871F, 0x872E, 0x873E, 0x874E,
+        0x875D, 0x876D, 0x877D, 0x878C
+    ];
+
+    private static note2pitch(sampleNoteNum: number, sampleNoteSemitones: number, noteNum: number, noteSemitones: number): number {
+        const noteDelta = ((noteNum + (((noteSemitones + sampleNoteSemitones) & 0xffff) >>> 7)) - sampleNoteNum) << 16 >> 16;
+        const octaveDelta = noteDelta / 12;
+        let octaveBase = octaveDelta - 2;
+        let toneDelta = noteDelta % 12;
+        if (toneDelta < 0) {
+            toneDelta += 12;
+            octaveBase = octaveDelta - 3;
+        }
+        if (octaveBase < 0) {
+            octaveBase = -octaveBase;
+            return (((SPU2.SPU_NTABLE[toneDelta] * SPU2.SPU_FTABLE[(noteSemitones + sampleNoteSemitones) & 0x7f] >>> 16) + (1 << (octaveBase - 1))) >>> octaveBase) & 0xffff;
+        }
+        return 0x3fff;
     }
 
     private static _setVoiceAttr(time: number, attr: SpuVoiceAttr, voice: SPUVoice) {
+        const oldRR = voice.adsr.rr;
+        const oldRRM = voice.adsr.rr_m;
+
         if (attr.volume !== undefined) {
             // TODO: Inverted phase?
             if (attr.volume.left !== undefined) {
@@ -733,10 +810,19 @@ export abstract class SPU2 extends BaseDSP {
                 voice.sourceNode.playbackRate.setValueAtTime(voice.pitch, time);
             }
         }
+        if (attr.sampleNote !== undefined) {
+            voice.centerNote = attr.sampleNote;
+        }
+        if (attr.note !== undefined) {
+            voice.pitch = SPU2.note2pitch((voice.centerNote >>> 8) & 0xff, voice.centerNote & 0xff, (attr.note >>> 8) & 0xff, attr.note & 0xff);
+            if (voice.sourceNode !== null) {
+                voice.sourceNode.playbackRate.setValueAtTime(voice.pitch, time);
+            }
+        }
         if (attr.adsr1 !== undefined) {
             voice.adsr.sl = (attr.adsr1 >>> 0) & 0xf;
             voice.adsr.dr = (attr.adsr1 >>> 4) & 0xf;
-            voice.adsr.ar = (attr.adsr1 >>> 8) & 0x3f;
+            voice.adsr.ar = (attr.adsr1 >>> 8) & 0x7f;
             voice.adsr.ar_m = ((attr.adsr1 >>> 15) & 0x1) ? RateMode.Exponential : RateMode.Linear;
         }
         if (attr.adsr2 !== undefined) {
@@ -745,6 +831,52 @@ export abstract class SPU2 extends BaseDSP {
             voice.adsr.sr = (attr.adsr2 >>> 6) & 0x7f;
             voice.adsr.sr_s = ((attr.adsr2 >>> 14) & 0x1) ? RateDirection.Decreasing : RateDirection.Increasing;
             voice.adsr.sr_m = ((attr.adsr2 >>> 15) & 0x1) ? RateMode.Exponential : RateMode.Linear;
+        }
+        if (attr.ar !== undefined) {
+            voice.adsr.ar = clamp(attr.ar, 0, 0x7f);
+            voice.adsr.ar_m = attr.aMode === SpuRateMode.SPU_VOICE_EXPIncN
+                ? RateMode.Exponential
+                : RateMode.Linear;
+        }
+        if (attr.dr !== undefined) {
+            voice.adsr.dr = clamp(attr.dr, 0, 0xf);
+        }
+        if (attr.sr !== undefined) {
+            voice.adsr.sr = clamp(attr.sr, 0, 0x7f);
+            voice.adsr.sr_s = RateDirection.Decreasing;
+            voice.adsr.sr_m = RateMode.Linear;
+            if (attr.sMode !== undefined) {
+                switch (attr.sMode) {
+                    case SpuRateMode.SPU_VOICE_EXPIncN:
+                        voice.adsr.sr_s = RateDirection.Increasing;
+                        voice.adsr.sr_m = RateMode.Exponential;
+                        break;
+                    case SpuRateMode.SPU_VOICE_LINEARIncN:
+                        voice.adsr.sr_s = RateDirection.Increasing;
+                        voice.adsr.sr_m = RateMode.Linear;
+                        break;
+                    case SpuRateMode.SPU_VOICE_EXPDec:
+                        voice.adsr.sr_s = RateDirection.Decreasing;
+                        voice.adsr.sr_m = RateMode.Exponential;
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+        if (attr.rr !== undefined) {
+            voice.adsr.rr = clamp(attr.rr, 0, 0x1f);
+            voice.adsr.rr_m = attr.rMode === SpuRateMode.SPU_VOICE_EXPDec
+                ? RateMode.Exponential
+                : RateMode.Linear;
+        }
+        if (attr.sl !== undefined) {
+            voice.adsr.sl = clamp(attr.sl, 0, 0xf);
+        }
+
+        if (!voice.keyOn && (voice.adsr.rr !== oldRR || voice.adsr.rr_m != oldRRM)) {
+            // If release values changed during keyoff, reschedule keyoff
+            this._scheduleKeyOffADSR(time, voice);
         }
     }
 

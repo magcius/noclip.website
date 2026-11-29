@@ -26,20 +26,25 @@ export abstract class BIOSModule<StableStateType> {
     protected drawStableState: StableStateType;
     private lastStableTickTime: number | null = null;
 
-    public tick(time: number) {
+    public tick(time: number): BIOSModule<any> {
         if (this.lastStableTickTime === null) {
             this.lastStableTickTime = time;
-            this.stableTick(time);
+            const nextModule = this.stableTick(time);
+            if (nextModule != this)
+                return nextModule;
             this.stableStateOps.copyStableState(this.prevStableState, this.tickStableState);
             this.stableStateOps.copyStableState(this.drawStableState, this.prevStableState);
-            return;
+            return this;
         }
         while (this.lastStableTickTime < time) {
             this.lastStableTickTime += STABLE_TICK_RATE;
             this.stableStateOps.copyStableState(this.prevStableState, this.tickStableState);
-            this.stableTick(this.lastStableTickTime);
+            const nextModule = this.stableTick(this.lastStableTickTime);
+            if (nextModule != this)
+                return nextModule;
         }
         this.interpolateDrawStableState(time);
+        return this;
     }
 
     private interpolateDrawStableState(time: number) {
@@ -60,7 +65,7 @@ export abstract class BIOSModule<StableStateType> {
      *
      * Make all stable state accesses through this.tickStableState.
      */
-    protected abstract stableTick(time: number): void;
+    protected abstract stableTick(time: number): BIOSModule<any>;
 
     /**
      * In the original, tick and draw were performed in the same call flow.
@@ -75,7 +80,9 @@ export abstract class BIOSModule<StableStateType> {
 
     public abstract updateCameraMatrix(cameraMatrix: mat4, roll: boolean): void;
 
-    protected constructor(protected biosScene: IBIOSScene, private stableStateOps: StableStateOps<StableStateType>) {
+    public onOsdSndReady() {}
+
+    protected constructor(protected biosScene: IBIOSScene, private stableStateOps: StableStateOps<StableStateType>, public readonly defaultFovY: number) {
         this.tickStableState = stableStateOps.makeStableState();
         this.prevStableState = stableStateOps.makeStableState();
         this.drawStableState = stableStateOps.makeStableState();

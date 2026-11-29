@@ -39,12 +39,12 @@ layout(location = ${LinesProgram.a_Position}) in vec2 a_Position;
 
 out vec4 v_Color;
 
-#define LINE_THICKNESS 0.004f
+#define LINE_THICKNESS 0.003f
 
 void main() {
     // Super basic screen-space line-segment-as-quad setup.
     // Does not perform mitering or ensure manifold geometry between segments in any way.
-    // Still, provides decent resolution-independent lines for OSDSYS flares
+    // Still, provides decent resolution-independent lines for flares
     // without relying on line primitives.
     mat4 ClipFromWorld = UnpackMatrix(u_ClipFromWorld);
     vec4 Pos0 = vec4(u_LinePos[gl_InstanceID * 2].xyz, 1.0f);

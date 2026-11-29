@@ -418,12 +418,31 @@ export default class OsdSnd extends SPU2 {
     public startSeq(seq: SequenceState) {
         assert(this.seqStates.has(seq));
         seq.playing = true;
+        seq.startTime = null;
+        seq.midiCur = 0;
     }
 
-    public stopSeq(seq: SequenceState) {
+    public stopSeq(seq: SequenceState, overrideRR?: number) {
         assert(this.seqStates.has(seq));
         seq.playing = false;
-        // TODO: Actually stop voices
+        let voiceMask = 0;
+        for (let v = 0; v < OsdSnd.MAX_VOICES; ++v) {
+            const vox = this.voiceStates[v];
+            if (vox.seq === seq) {
+                vox.keyOff = true;
+                vox.seq = null;
+                voiceMask |= 1 << v;
+            }
+        }
+        if (overrideRR !== undefined)
+            this.setVoiceAttr(this.audioContext.audioContext.currentTime, { voiceMask, rr: overrideRR });
+        this.setKeyOff(this.audioContext.audioContext.currentTime, voiceMask);
+    }
+
+    public stopAllSeqs(overrideRR?: number) {
+        this.seqStates.forEach((seq) => {
+            this.stopSeq(seq, overrideRR);
+        });
     }
 
     private static readMidiMessage(seq: SequenceState) {

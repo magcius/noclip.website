@@ -36,6 +36,9 @@ import ClockCrystalGeometry from "./Render/ClockCrystal";
 import FullscreenBlitGeometry from "./Render/FullscreenBlit";
 import ClockOrbSpriteGeometry from "./Render/ClockOrbSprite";
 import {Mat4Identity, setMatrixTranslation} from "../MathHelpers";
+import FullscreenColorGeometry from "./Render/FullscreenColor";
+import ClockVignetteGeometry from "./Render/ClockVignette";
+import {PANEL_BG_COLOR} from "../ui";
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,
@@ -46,9 +49,17 @@ export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
 
 const scratchMat: mat4 = mat4.create();
 
+enum OsdSysScene {
+    OpeningToClock,
+    OpeningToError,
+    OpeningOnly,
+    ErrorOnly,
+    ClockOnly
+}
+
 class BIOSScene implements SceneGfx, IBIOSScene {
     public renderHelper: GfxRenderHelper;
-    private inputManager: InputManager;
+    public inputManager: InputManager;
 
     public linearSampler: GfxSampler;
     public clampSampler: GfxSampler;
@@ -59,14 +70,16 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     public linesGeometry: LinesGeometry;
     public multipassCubeGeometry: MultipassCubeGeometry;
     public clockBGGeometry: ClockBGGeometry;
+    public clockVignetteGeometry: ClockVignetteGeometry;
     public clockCrystalGeometry: ClockCrystalGeometry;
     public clockOrbSpriteGeometry: ClockOrbSpriteGeometry;
     public fullscreenBlitGeometry: FullscreenBlitGeometry;
+    public fullscreenColorGeometry: FullscreenColorGeometry;
 
     public textureHolder = new FakeTextureHolder([]);
 
-    private osdSnd: OsdSnd | null = null;
-    private sequenceStates: Map<ResourceID, SequenceState> = new Map<ResourceID, SequenceState>();
+    public osdSnd: OsdSnd | null = null;
+    public sequenceStates: Map<ResourceID, SequenceState> = new Map<ResourceID, SequenceState>();
 
     public mcHistory: MCHistoryEntry[];
     public cameraAspect: number = 1.0;
@@ -75,10 +88,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
     public onstatechanged!: () => void;
 
-    constructor(private sceneContext: SceneContext, private biosROM: BIOSROM) {
+    constructor(private sceneContext: SceneContext, private biosROM: BIOSROM, private scene: OsdSysScene) {
         this.inputManager = sceneContext.inputManager;
-        sceneContext.viewerInput.camera.fovY = 0.4604391746;
-        sceneContext.viewerInput.camera.fovY = 0.7813779543;
 
         biosROM.textures.forEach((texture) => {
             this.textureHolder.viewerTextures.push(texture);
@@ -94,9 +105,11 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.linesGeometry = new LinesGeometry(cache);
         this.multipassCubeGeometry = new MultipassCubeGeometry(cache, this.biosROM);
         this.clockBGGeometry = new ClockBGGeometry(cache, this.biosROM);
+        this.clockVignetteGeometry = new ClockVignetteGeometry(cache);
         this.clockCrystalGeometry = new ClockCrystalGeometry(cache, this.biosROM);
         this.clockOrbSpriteGeometry = new ClockOrbSpriteGeometry(cache, this.biosROM);
         this.fullscreenBlitGeometry = new FullscreenBlitGeometry(cache);
+        this.fullscreenColorGeometry = new FullscreenColorGeometry(cache);
 
         this.linearSampler = cache.createSampler({
             minFilter: GfxTexFilterMode.Bilinear,
@@ -122,8 +135,52 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         };
         this.mcHistory = simulatePlayer(playerSimulationParams);
 
-        //this.activeModule = new OpeningModule(this, OverallOpeningState.OpeningScreen);
-        this.activeModule = new ClockModule(this);
+        this.initScene(false);
+    }
+
+    private initScene(resetAudio: boolean) {
+        if (this.osdSnd && resetAudio)
+            this.osdSnd.stopAllSeqs(0);
+
+        switch (this.scene) {
+            case OsdSysScene.OpeningToClock:
+            case OsdSysScene.OpeningToError:
+            case OsdSysScene.OpeningOnly:
+                this.activeModule = new OpeningModule(this, OverallOpeningState.OpeningScreen, this.scene === OsdSysScene.OpeningToError);
+                break;
+            case OsdSysScene.ErrorOnly:
+                this.activeModule = new OpeningModule(this, OverallOpeningState.WarningScreen, true);
+                break;
+            case OsdSysScene.ClockOnly:
+                this.activeModule = new ClockModule(this);
+                break;
+        }
+
+        switch (this.scene) {
+            case OsdSysScene.OpeningToClock:
+            case OsdSysScene.OpeningToError:
+                this.freeCamOnly = false;
+                this.freeCam = false;
+                break;
+            case OsdSysScene.OpeningOnly:
+            case OsdSysScene.ErrorOnly:
+            case OsdSysScene.ClockOnly:
+                this.freeCamOnly = true;
+                // Start this false so the camera position is initialized to what the scene wants
+                this.freeCam = false;
+                break;
+        }
+
+        this.initChangedActiveModule();
+    }
+
+    private initChangedActiveModule() {
+        if (this.osdSnd)
+            this.activeModule.onOsdSndReady();
+        this.sceneContext.viewerInput.camera.fovY = this.activeModule.defaultFovY;
+        const ui = window.main.ui;
+        if (ui.viewer.cameraController)
+            ui.viewerSettings.setupFromCamera(ui.viewer.cameraController, ui.viewer.camera);
     }
 
     public receiveAudioContext(audioContext: SceneAudioContext): void {
@@ -135,13 +192,11 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         });
         this.osdSnd.start();
         uniqueHDs.forEach((hd) => this.osdSnd!.precacheSamples(hd));
-
-        // Give audio context some time to start
-        //setTimeout(() => this.osdSnd!.startSeq(assertExists(this.sequenceStates.get(ResourceID.SNDCLOKS))), 200);
-        this.osdSnd!.startSeq(assertExists(this.sequenceStates.get(ResourceID.SNDCLOKS)));
+        this.activeModule.onOsdSndReady();
     }
 
-    private freeCam: boolean = false;
+    public freeCam: boolean = false;
+    private freeCamOnly: boolean = false;
     private lastWorldMatrix: mat4 | null = null;
     private updateAndFillSceneParams(template: GfxRenderInst, viewerInput: ViewerRenderInput): void {
         const wasFreeCam = this.freeCam;
@@ -149,17 +204,15 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         if (this.lastWorldMatrix === null) {
             this.lastWorldMatrix = mat4.clone(viewerInput.camera.worldMatrix);
         } else if (!mat4.equals(this.lastWorldMatrix, viewerInput.camera.worldMatrix)) {
-            this.freeCam = true;
+            if (!this.wantsFreeCam)
+                this.setWantsFreeCam(true);
             mat4.copy(this.lastWorldMatrix, viewerInput.camera.worldMatrix);
         }
 
-        if (this.inputManager.isKeyDownEventTriggered("KeyF")) {
-            this.freeCam = !this.freeCam;
-        }
+        this.freeCam = this.wantsFreeCam;
 
-        if (this.freeCam !== wasFreeCam) {
-            this.onstatechanged();
-        }
+        if (this.freeCamOnly)
+            this.freeCam = true;
 
         if (!this.freeCam) {
             this.activeModule.updateCameraMatrix(viewerInput.camera.worldMatrix, true);
@@ -183,23 +236,78 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         offs += fillMatrix4x4(data, offs, viewerInput.camera.projectionMatrix);
     }
 
+    wantsFreeCam: boolean = false;
+    wantsFreeCamWidget: UI.Checkbox;
+    wantsShowClockCrystals: boolean = false;
+    wantsShowClockCrystalsWidget: UI.Checkbox;
+    wantsRestartScene: boolean = false;
+    wantsNextSceneState: boolean = false;
+
+    private setWantsFreeCam(v: boolean) {
+        this.wantsFreeCam = v;
+        this.wantsFreeCamWidget.setChecked(v);
+        this.onstatechanged();
+    }
+
+    private setWantsShowClockCrystals(v: boolean) {
+        this.wantsShowClockCrystals = v;
+        this.wantsShowClockCrystalsWidget.setChecked(v);
+        this.onstatechanged();
+    }
+
     public serializeSaveState(dst: ArrayBuffer, offs: number): number {
         const view = new DataView(dst);
-        view.setUint8(offs++, this.freeCam ? 1 : 0);
+        view.setUint8(offs++, this.wantsFreeCam ? 1 : 0);
+        view.setUint8(offs++, this.wantsShowClockCrystals ? 1 : 0);
         return offs;
     }
 
     public deserializeSaveState(src: ArrayBufferSlice): void {
         const view = src.createDataView();
         let offs = 0;
-        if (offs < view.byteLength) {
-            this.freeCam = !!view.getUint8(offs++);
-        }
+        if (offs < view.byteLength)
+            this.wantsFreeCam = !!view.getUint8(offs++);
+        if (offs < view.byteLength)
+            this.wantsShowClockCrystals = !!view.getUint8(offs++);
+        this.wantsFreeCamWidget.setChecked(this.wantsFreeCam);
+        this.wantsShowClockCrystalsWidget.setChecked(this.wantsShowClockCrystals);
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {
         this.cameraAspect = viewerInput.camera.aspect;
-        this.activeModule.tick(viewerInput.time);
+
+        if (this.inputManager.isKeyDownEventTriggered("KeyF")) {
+            this.setWantsFreeCam(!this.wantsFreeCam);
+        }
+        if (this.inputManager.isKeyDownEventTriggered("KeyV")) {
+            this.setWantsShowClockCrystals(!this.wantsShowClockCrystals);
+        }
+        if (this.inputManager.isKeyDownEventTriggered("KeyR")) {
+            this.wantsRestartScene = true;
+        }
+        if (this.inputManager.isKeyDownEventTriggered("KeyN")) {
+            this.wantsNextSceneState = true;
+        }
+
+        if (this.wantsRestartScene) {
+            this.initScene(true);
+            this.wantsRestartScene = false;
+        }
+
+        while (true) {
+            const tickedModule = this.activeModule;
+            this.activeModule = tickedModule.tick(viewerInput.time);
+            if (this.activeModule != tickedModule) {
+                if (this.freeCamOnly) {
+                    this.initScene(false);
+                    break;
+                } else {
+                    this.initChangedActiveModule();
+                }
+                continue;
+            }
+            break;
+        }
 
         // Prepare for rendering.
         this.renderHelper.debugDraw.beginFrame(
@@ -245,7 +353,38 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     public createPanels(): UI.Panel[] {
         const renderSettingsPanel = new UI.Panel();
         renderSettingsPanel.customHeaderBackgroundColor = UI.COOL_BLUE_COLOR;
-        renderSettingsPanel.setTitle(UI.RENDER_HACKS_ICON, 'Render Settings');
+        renderSettingsPanel.setTitle(UI.RENDER_HACKS_ICON, "Render Settings");
+
+        this.wantsFreeCamWidget = new UI.Checkbox("Use Free Cam (F)", true);
+        this.wantsFreeCamWidget.onchanged = () => {
+            this.setWantsFreeCam(this.wantsFreeCamWidget.checked);
+        };
+        if (this.freeCamOnly)
+            this.wantsFreeCamWidget.elem.style.display = "none";
+        renderSettingsPanel.contents.appendChild(this.wantsFreeCamWidget.elem);
+
+        this.wantsShowClockCrystalsWidget = new UI.Checkbox("Show Clock Crystals (V)", true);
+        this.wantsShowClockCrystalsWidget.onchanged = () => {
+            this.setWantsShowClockCrystals(this.wantsShowClockCrystalsWidget.checked);
+        };
+        renderSettingsPanel.contents.appendChild(this.wantsShowClockCrystalsWidget.elem);
+
+        const makeButton = (label: string, onclick: () => void) => {
+            const option = document.createElement('div');
+            option.style.fontWeight = `bold`;
+            option.style.lineHeight = `24px`;
+            option.style.cursor = `pointer`;
+            option.style.backgroundColor = PANEL_BG_COLOR;
+            option.textContent = label;
+            option.onclick = onclick;
+            return option;
+        };
+        renderSettingsPanel.contents.appendChild(makeButton("Restart Scene (R)", () => {
+            this.wantsRestartScene = true;
+        }));
+        renderSettingsPanel.contents.appendChild(makeButton("Next Scene State (N)", () => {
+            this.wantsNextSceneState = true;
+        }));
 
         return [renderSettingsPanel];
     }
@@ -258,9 +397,11 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.linesGeometry.destroy(device);
         this.multipassCubeGeometry.destroy(device);
         this.clockBGGeometry.destroy(device);
+        this.clockVignetteGeometry.destroy(device);
         this.clockCrystalGeometry.destroy(device);
         this.clockOrbSpriteGeometry.destroy(device);
         this.fullscreenBlitGeometry.destroy(device);
+        this.fullscreenColorGeometry.destroy(device);
 
         this.biosROM.destroy(device);
 
@@ -270,12 +411,15 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 }
 
 class OsdSysSceneDesc implements SceneDesc {
-    constructor(public id: string, public name: string, public audio?: SceneAudioDesc) {
+    id: string;
+
+    constructor(public scene: OsdSysScene, public name: string, public audio?: SceneAudioDesc) {
+        this.id = OsdSysScene[scene];
     }
 
     public async createScene(device: GfxDevice, sceneContext: SceneContext): Promise<SceneGfx> {
         const biosBuffer = await sceneContext.dataFetcher.fetchData("PS2OsdSys/SCPH-70004_BIOS_V12_PAL_200.BIN");
-        return new BIOSScene(sceneContext, new BIOSROM(biosBuffer, sceneContext.device));
+        return new BIOSScene(sceneContext, new BIOSROM(biosBuffer, sceneContext.device), this.scene);
     }
 }
 
@@ -283,17 +427,17 @@ export const sceneGroup: SceneGroup = {
     id: "PS2Bios",
     name: "PS2 Bios",
     sceneDescs: [
-        new OsdSysSceneDesc("OpeningToClock", "Opening to Clock", {
+        new OsdSysSceneDesc(OsdSysScene.OpeningToClock, "Opening to Clock", {
             initiallyPausedIfNotUserActivated: true,
             playPauseAudioContextWithScene: true,
         }),
-        new OsdSysSceneDesc("OpeningToError", "Opening to Error", {
+        new OsdSysSceneDesc(OsdSysScene.OpeningToError, "Opening to Error", {
             initiallyPausedIfNotUserActivated: true,
             playPauseAudioContextWithScene: true,
         }),
-        new OsdSysSceneDesc("OpeningOnly", "Opening Only"),
-        new OsdSysSceneDesc("ErrorOnly", "Error Only"),
-        new OsdSysSceneDesc("ClockOnly", "Clock Only", {
+        new OsdSysSceneDesc(OsdSysScene.OpeningOnly, "Opening Only"),
+        new OsdSysSceneDesc(OsdSysScene.ErrorOnly, "Error Only"),
+        new OsdSysSceneDesc(OsdSysScene.ClockOnly, "Clock Only", {
             initiallyPausedIfNotUserActivated: false,
             playPauseAudioContextWithScene: true,
         }),

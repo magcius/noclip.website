@@ -15,7 +15,7 @@ import {
     GfxVertexBufferFrequency
 } from "../../gfx/platform/GfxPlatform";
 import {GfxFormat} from "../../gfx/platform/GfxPlatformFormat";
-import {vec3, vec4} from "gl-matrix";
+import {vec2, vec3, vec4} from "gl-matrix";
 import {fillVec3v, fillVec4, fillVec4v} from "../../gfx/helpers/UniformBufferHelpers";
 import IBIOSScene from "../IBIOSScene";
 import {BIOSROM} from "../BIOSROM";

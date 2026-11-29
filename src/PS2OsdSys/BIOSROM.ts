@@ -12,6 +12,7 @@ import {
 } from "./Textures";
 import {GfxDevice} from "../gfx/platform/GfxPlatform";
 import {ResourceID} from "./ResourceIDs";
+import {downloadBufferSlice} from "../DownloadUtils";
 
 const RESET = new Uint8Array([0x52, 0x45, 0x53, 0x45, 0x54, 0, 0, 0, 0, 0]);
 

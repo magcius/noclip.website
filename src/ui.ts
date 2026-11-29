@@ -1257,6 +1257,7 @@ class SceneSelect extends Panel {
                 fullSpan.appendChild(textSpan);
                 const audioIconSpan = document.createElement('span');
                 audioIconSpan.style.paddingLeft = '10px';
+                audioIconSpan.style.textShadow = '0 0 2px black';
                 setFontelloIcon(audioIconSpan, FontelloIcon.volume);
                 fullSpan.appendChild(audioIconSpan);
                 return { type: ScrollSelectItemType.Selectable, name: g.name, html: fullSpan };

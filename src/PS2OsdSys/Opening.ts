@@ -1,5 +1,5 @@
 import {mat4, vec3, vec4} from "gl-matrix";
-import {nArray} from "../util";
+import {assertExists, nArray} from "../util";
 import {CubeParams, NUM_CUBES} from "./Render/MultipassCube";
 import {clamp, lerp, MathConstants, setMatrixTranslation} from "../MathHelpers";
 import {lerpAngleVec3, normalizeAngleVec3, normalLightMatrix, zeroMatrix} from "./Util";
@@ -12,6 +12,8 @@ import {GfxSampler} from "../gfx/platform/GfxPlatformImpl";
 import OpeningFogGeometry from "./Render/OpeningFog";
 import {GfxRenderInstList} from "../gfx/render/GfxRenderInstManager";
 import {GfxrAttachmentSlot} from "../gfx/render/GfxRenderGraph";
+import {ResourceID} from "./ResourceIDs";
+import {ClockModule} from "./Clock";
 
 const scratchVec: vec3 = vec3.create();
 const halfVec: vec3 = vec3.fromValues(0.5, 0.5, 0.5);
@@ -435,6 +437,7 @@ export class OpeningModule extends BIOSModule<StableState> {
     private cameraRoll_dd: number = 0;
 
     private animationReadyForTransitionToNextScreen: boolean = false;
+    private startedTransitionToNextScreen: TextFadingState = TextFadingState.Fading;
     private fadeWarningTextOut: boolean = false;
 
     private sceTextAlpha_dx_dt: number = 0;
@@ -765,18 +768,43 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.initLightsCubes();
     }
 
+    private initWarningScene() {
+        vec3.set(this.tickStableState.cameraPosition, 0, 320, 0);
+        vec3.set(this.eyeDirection, 0, -0.03, 1);
+        vec3.set(this.eyeUpDirection, 0, 1, 0);
+
+        this.tickStableState.cameraRoll = 0;
+
+        this.tickStableState.cameraPosition[2] = 672;
+        this.animationProcessingState = AnimationProcessingState.Four;
+        vec3.set(this.cameraPosition_dd, 0, 0, -0.0178);
+        vec3.set(this.cameraPosition_d, 0, 0, 2.16);
+        this.cameraRoll_d = 0.00462;
+        this.cameraRoll_dd = 0;
+        this.animationReadyForTransitionToNextScreen = false;
+
+        normalLightMatrix(this.towerLightVectorMat, LIGHT_VECTOR_0, LIGHT_VECTOR_1, LIGHT_VECTOR_2);
+    }
+
     private tickAnimation() {
         let newOverallOpeningState = this.overallOpeningState;
 
         if (this.tickStableState.cameraPosition[2] > CAMERA_Z_STATE_THRESHOLDS[this.animationProcessingState]) {
             this.animationProcessingState += 1;
-            console.log(`State ${this.animationProcessingState} at position ${this.tickStableState.cameraPosition[2]}`);
+            console.log(`State ${this.animationProcessingState} at position ${this.tickStableState.cameraPosition[2]} time ${this.frameCounter / 60}`);
         }
 
         switch (this.animationProcessingState) {
             case AnimationProcessingState.One:
                 // TODO: Boot ready logic
                 this.cameraPosition_ddd[2] = 4e-07;
+                let wantsNextSceneState = this.biosScene.wantsNextSceneState;
+                if (this.biosScene.wantsNextSceneState)
+                    this.biosScene.wantsNextSceneState = false;
+                if ((this.frameCounter > 2 * 60 && wantsNextSceneState) || this.frameCounter > 10 * 60) {
+                    this.animationReadyForTransitionToNextScreen = true;
+                    this.animationProcessingState = AnimationProcessingState.Two;
+                }
                 break;
                 this.cameraRoll_d = 0.0004;
                 if (this.frameCounter < 20 * 60 / 6) {
@@ -784,16 +812,35 @@ export class OpeningModule extends BIOSModule<StableState> {
                 } else {
                     this.cameraPosition_dd[2] = 2.5e-05;
                 }
+                break;
                 if (this.frameCounter > 3 * 60) {
                     this.animationProcessingState += 1;
                     this.cameraPosition_dd[2] = 0.003;
                 }
-                break;
             case AnimationProcessingState.Two:
-                // TODO: Clock transition logic
+                if (this.frameCounter > 10 * 60)
+                    this.animationReadyForTransitionToNextScreen = true;
+                if (!this.animationReadyForTransitionToNextScreen)
+                    break;
+                if (this.startedTransitionToNextScreen === TextFadingState.Fading) {
+                    const longerFadeout = true;
+                    if (this.biosScene.osdSnd) {
+                        this.biosScene.osdSnd.stopSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDBOOTS)), longerFadeout ? 0x11 : 0xf);
+                        this.biosScene.osdSnd.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDTNNLS)))
+                    }
+                    this.startedTransitionToNextScreen = TextFadingState.DoneFading;
+                }
+                this.cameraPosition_dd[2] = 0.009;
+                this.cameraRoll_dd = 0.000195;
                 break;
             case AnimationProcessingState.Three:
-                //newOverallOpeningState = this.overallOpeningState + 1;
+                this.cameraPosition_d[2] = 0;
+                this.cameraPosition_dd[2] = 0;
+                this.cameraRoll_dd = 0;
+                this.cameraRoll_d = 0;
+                if (!this.biosScene.freeCam) {
+                    newOverallOpeningState = this.overallOpeningState + 1;
+                }
                 break;
             case AnimationProcessingState.Six:
                 this.cameraRoll_dd = 0;
@@ -872,7 +919,17 @@ export class OpeningModule extends BIOSModule<StableState> {
     }
 
     private tickWarningScreen() {
+        if (this.screenProcessingState === ScreenProcessingState.NeedsInit) {
+            this.initWarningScene();
+            this.screenProcessingState = ScreenProcessingState.NeedsUpdate;
+        }
 
+        if (this.screenProcessingState === ScreenProcessingState.NeedsUpdate) {
+            // Ticks
+        } else if (this.screenProcessingState === ScreenProcessingState.Done) {
+            this.requestedOverallOpeningState = OverallOpeningState.Done;
+            this.screenProcessingState = ScreenProcessingState.NeedsInit;
+        }
     }
 
     private tickSCEText() {
@@ -934,11 +991,13 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.drawWarningText();
     }
 
-    protected stableTick() {
+    protected stableTick(): BIOSModule<any> {
         this.tickStableState.frameCounter = this.frameCounter;
 
         if (this.overallOpeningState === OverallOpeningState.Done) {
-            return;
+            return this.toError
+                ? new OpeningModule(this.biosScene, OverallOpeningState.WarningScreen, true)
+                : new ClockModule(this.biosScene);
         }
 
         this.tickAnimation();
@@ -953,18 +1012,16 @@ export class OpeningModule extends BIOSModule<StableState> {
 
         this.overallOpeningState = this.requestedOverallOpeningState;
         this.frameCounter += 1;
+
+        return this;
     }
 
     public draw(params: DrawParams) {
-        if (this.overallOpeningState === OverallOpeningState.Done) {
-            return;
-        }
-
         this.drawOpeningScreen();
 
         this.drawTextFade();
 
-        // TODO: Letterbox
+        // TODO: Letterbox?
 
         // Route text to the final on-screen pass for this frame.
         const textInCubePass = this.frontfaceRefractInstList.renderInsts.length !== 0;
@@ -1029,8 +1086,12 @@ export class OpeningModule extends BIOSModule<StableState> {
         mat4.targetTo(cameraMatrix, this.drawStableState.cameraPosition, scratchVec, roll ? this.eyeUpDirection : [0, 1, 0]);
     }
 
-    constructor(biosScene: IBIOSScene, openingState: OverallOpeningState) {
-        super(biosScene, STABLE_STATE_OPS);
+    public override onOsdSndReady() {
+        this.biosScene.osdSnd!.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDBOOTS)));
+    }
+
+    constructor(biosScene: IBIOSScene, openingState: OverallOpeningState, public toError: boolean = false) {
+        super(biosScene, STABLE_STATE_OPS, 0.4604391746);
         this.openingInit(openingState);
     }
 }

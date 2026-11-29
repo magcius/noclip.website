@@ -10,9 +10,15 @@ import ClockBGGeometry from "./Render/ClockBG";
 import ClockCrystalGeometry from "./Render/ClockCrystal";
 import FullscreenBlitGeometry from "./Render/FullscreenBlit";
 import ClockOrbSpriteGeometry from "./Render/ClockOrbSprite";
+import {ResourceID} from "./ResourceIDs";
+import OsdSnd, {SequenceState} from "./OsdSnd/OsdSnd";
+import InputManager from "../InputManager";
+import FullscreenColorGeometry from "./Render/FullscreenColor";
+import ClockVignetteGeometry from "./Render/ClockVignette";
 
 export default interface IBIOSScene {
     renderHelper: GfxRenderHelper;
+    inputManager: InputManager;
     linearSampler: GfxSampler;
     clampSampler: GfxSampler;
 
@@ -22,10 +28,20 @@ export default interface IBIOSScene {
     linesGeometry: LinesGeometry;
     multipassCubeGeometry: MultipassCubeGeometry;
     clockBGGeometry: ClockBGGeometry;
+    clockVignetteGeometry: ClockVignetteGeometry;
     clockCrystalGeometry: ClockCrystalGeometry;
     clockOrbSpriteGeometry: ClockOrbSpriteGeometry;
     fullscreenBlitGeometry: FullscreenBlitGeometry;
+    fullscreenColorGeometry: FullscreenColorGeometry;
 
     mcHistory: MCHistoryEntry[];
     cameraAspect: number;
+    freeCam: boolean;
+
+    wantsShowClockCrystals: boolean;
+    wantsRestartScene: boolean;
+    wantsNextSceneState: boolean;
+
+    osdSnd: OsdSnd | null;
+    sequenceStates: Map<ResourceID, SequenceState>;
 }

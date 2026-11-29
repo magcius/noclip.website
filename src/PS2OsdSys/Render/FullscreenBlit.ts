@@ -16,6 +16,8 @@ import {fullscreenMegaState, makeMegaState} from "../../gfx/helpers/GfxMegaState
 import {fillVec4v} from "../../gfx/helpers/UniformBufferHelpers";
 
 class FullscreenBlitProgram extends DeviceProgram {
+    public static ub_BlitParams = 0;
+
     public override vert = GfxShaderLibrary.fullscreenVS;
     public override frag = `
 layout(std140) uniform ub_BlitParams {
@@ -68,7 +70,7 @@ export default class FullscreenBlitGeometry {
 
         renderInst.setSamplerBindings(0, [texBinding]);
 
-        const blitParams = renderInst.allocateUniformBufferF32(0, 4);
+        const blitParams = renderInst.allocateUniformBufferF32(FullscreenBlitProgram.ub_BlitParams, 4);
         fillVec4v(blitParams, 0, modColor);
 
         instList.submitRenderInst(renderInst);
