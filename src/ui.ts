@@ -858,6 +858,8 @@ export class Panel implements Widget {
 
     public setVisible(v: boolean) {
         this.toplevel.style.display = v ? 'grid' : 'none';
+        if (v && this.expanded)
+            this.syncSize();
     }
 
     public setTitle(icon: string, title: string) {
@@ -1449,6 +1451,11 @@ export class TextureViewer extends Panel {
     }
 
     public setTextureList(textureList: TextureListHolder | null = null): void {
+        if (this.textureList !== textureList) {
+            this.surfaceView.replaceChildren();
+            this.fullSurfaceView.replaceChildren();
+            this.properties.replaceChildren();
+        }
         this.textureList = textureList;
 
         if (this.textureList !== null) {
