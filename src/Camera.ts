@@ -16,6 +16,7 @@ import { drawScreenSpaceBox, drawScreenSpaceText, getDebugOverlayCanvas2D } from
 
 export class Camera {
     public clipSpaceNearZ: GfxClipSpaceNearZ;
+    public worldUp: ReadonlyVec3 = Vec3UnitY;
 
     // Converts to view space from world space.
     // Should be called viewFromWorldMatrix
@@ -337,7 +338,7 @@ export class FPSCameraController implements CameraController {
         getMatrixAxis(viewRight, upAxis, viewForward, camera.worldMatrix);
 
         if (this.useWorldUp) {
-            vec3.copy(upAxis, Vec3UnitY);
+            vec3.copy(upAxis, camera.worldUp);
         }
 
         // Hover Mode
@@ -346,7 +347,8 @@ export class FPSCameraController implements CameraController {
                 this.isInHoverMode = !this.isInHoverMode;
             }
             if (this.isInHoverMode) {
-                viewForward[1] = viewRight[1] = 0;
+                vec3.scaleAndAdd(viewForward, viewForward, camera.worldUp, -vec3.dot(viewForward, camera.worldUp));
+                vec3.scaleAndAdd(viewRight, viewRight, camera.worldUp, -vec3.dot(viewRight, camera.worldUp));
                 vec3.normalize(viewForward, viewForward);
                 vec3.normalize(viewRight, viewRight);
             }
