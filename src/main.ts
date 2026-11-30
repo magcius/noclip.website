@@ -4,6 +4,8 @@
 import { Viewer, SceneGfx, InitErrorCode, makeErrorUI, resizeCanvas, ViewerUpdateInfo, initializeViewerWebGL2, initializeViewerWebGPU } from './viewer.js';
 
 import * as Scenes_Example from './Example/Scenes.js';
+import * as Scenes_Interstate76 from './Interstate76/Scenes.js';
+import * as Scenes_Interstate82 from './Interstate82/Scenes.js';
 import * as Scenes_BanjoKazooie from './BanjoKazooie/scenes.js';
 import * as Scenes_ZeldaTwilightPrincess from './ZeldaTwilightPrincess/Main.js';
 import * as Scenes_MarioKartDoubleDash from './j3d/mkdd_scenes.js';
@@ -217,6 +219,8 @@ const sceneGroups: (string | SceneGroup)[] = [
     Scenes_HalfLife2.sceneGroup,
     Scenes_HalfLife2DM.sceneGroup,
     Scenes_Halo1.sceneGroup,
+    Scenes_Interstate76.sceneGroup,
+    Scenes_Interstate82.sceneGroup,
     Scenes_NfsMostWanted.sceneGroup,
     Scenes_TeamFortress2.sceneGroup,
     Scenes_Portal.sceneGroup,
@@ -631,7 +635,7 @@ class Main {
         const sceneDesc = sceneDescId !== null ? this.sceneDatabase.getSceneDescForId(sceneDescId) : null;
         if (sceneDesc !== null) {
             // Load save slot 0 from session storage.
-            if (sceneSaveState === null) {
+            if (sceneSaveState === null && !sceneDesc.startAtDefaultCamera) {
                 const key = this.saveManager.getSaveStateSlotKey(sceneDescId!, 0);
                 sceneSaveState = this._deserializeSaveState(this.saveManager.loadState(key));
             }
@@ -766,6 +770,11 @@ class Main {
             sceneData: null,
         };
 
+        if (this.viewer.scene?.convertSaveStateCamera) {
+            saveState.cameraWorldMatrix = mat4.create();
+            this.viewer.scene.convertSaveStateCamera(saveState.cameraWorldMatrix, this.viewer.camera.worldMatrix, 'save');
+        }
+
         // TODO(jstpierre): Pass DataView into serializeSaveState
         if (this.viewer.scene !== null && this.viewer.scene.serializeSaveState) {
             const extraData = new ArrayBuffer(512);
@@ -856,7 +865,10 @@ class Main {
     }
 
     private _applySaveState(saveState: SaveState): void {
-        mat4.copy(this.viewer.camera.worldMatrix, saveState.cameraWorldMatrix);
+        if (this.viewer.scene?.convertSaveStateCamera)
+            this.viewer.scene.convertSaveStateCamera(this.viewer.camera.worldMatrix, saveState.cameraWorldMatrix, 'load');
+        else
+            mat4.copy(this.viewer.camera.worldMatrix, saveState.cameraWorldMatrix);
 
         if (this.viewer.scene !== null && this.viewer.scene.deserializeSaveState && saveState.sceneData !== null)
             this.viewer.scene.deserializeSaveState(saveState.sceneData);
@@ -920,7 +932,9 @@ class Main {
             const camera = this.viewer.camera;
 
             const key = this.saveManager.getSaveStateSlotKey(sceneDescId, 1);
-            const didLoadSaveState = this._loadSaveStateString(this.saveManager.loadState(key));
+            const initialState = this.currentSceneDesc?.startAtDefaultCamera
+                ? this.saveManager.loadStateFromLocation(key, SaveStateLocation.Defaults) : this.saveManager.loadState(key);
+            const didLoadSaveState = this._loadSaveStateString(initialState);
 
             if (!didLoadSaveState) {
                 if (scene.getDefaultWorldMatrix !== undefined)
