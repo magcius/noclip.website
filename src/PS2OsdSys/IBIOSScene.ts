@@ -15,6 +15,7 @@ import OsdSnd, {SequenceState} from "./OsdSnd/OsdSnd";
 import InputManager from "../InputManager";
 import FullscreenColorGeometry from "./Render/FullscreenColor";
 import ClockVignetteGeometry from "./Render/ClockVignette";
+import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares";
 
 export default interface IBIOSScene {
     renderHelper: GfxRenderHelper;
@@ -25,6 +26,7 @@ export default interface IBIOSScene {
     towersGeometry: TowersGeometry;
     openingFogGeometry: OpeningFogGeometry;
     openingFlaresGeometry: OpeningFlaresGeometry;
+    warningVertexColorFlaresGeometry: WarningVertexColorFlaresGeometry;
     linesGeometry: LinesGeometry;
     multipassCubeGeometry: MultipassCubeGeometry;
     clockBGGeometry: ClockBGGeometry;

@@ -39,6 +39,7 @@ import {Mat4Identity, setMatrixTranslation} from "../MathHelpers";
 import FullscreenColorGeometry from "./Render/FullscreenColor";
 import ClockVignetteGeometry from "./Render/ClockVignette";
 import {PANEL_BG_COLOR} from "../ui";
+import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares";
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,
@@ -67,6 +68,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     public towersGeometry: TowersGeometry;
     public openingFogGeometry: OpeningFogGeometry;
     public openingFlaresGeometry: OpeningFlaresGeometry;
+    public warningVertexColorFlaresGeometry: WarningVertexColorFlaresGeometry;
     public linesGeometry: LinesGeometry;
     public multipassCubeGeometry: MultipassCubeGeometry;
     public clockBGGeometry: ClockBGGeometry;
@@ -102,6 +104,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.towersGeometry = new TowersGeometry(cache, this.biosROM);
         this.openingFogGeometry = new OpeningFogGeometry(cache, this.biosROM);
         this.openingFlaresGeometry = new OpeningFlaresGeometry(cache, this.biosROM);
+        this.warningVertexColorFlaresGeometry = new WarningVertexColorFlaresGeometry(cache);
         this.linesGeometry = new LinesGeometry(cache);
         this.multipassCubeGeometry = new MultipassCubeGeometry(cache, this.biosROM);
         this.clockBGGeometry = new ClockBGGeometry(cache, this.biosROM);
@@ -394,6 +397,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.towersGeometry.destroy(device);
         this.openingFogGeometry.destroy(device);
         this.openingFlaresGeometry.destroy(device);
+        this.warningVertexColorFlaresGeometry.destroy(device);
         this.linesGeometry.destroy(device);
         this.multipassCubeGeometry.destroy(device);
         this.clockBGGeometry.destroy(device);

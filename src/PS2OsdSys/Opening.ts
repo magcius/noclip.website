@@ -2,7 +2,7 @@ import {mat4, vec3, vec4} from "gl-matrix";
 import {assertExists, nArray} from "../util";
 import {CubeParams, NUM_CUBES} from "./Render/MultipassCube";
 import {clamp, lerp, MathConstants, setMatrixTranslation} from "../MathHelpers";
-import {lerpAngleVec3, normalizeAngleVec3, normalLightMatrix, zeroMatrix} from "./Util";
+import {lerpAngleVec3, normalizeAngle, normalizeAngleVec3, normalLightMatrix, zeroMatrix} from "./Util";
 import TowersGeometry, {NUM_TOWERS, TOWER_GRID_HEIGHT, TOWER_GRID_WIDTH} from "./Render/Towers";
 import {NUM_HISTORY_SLOTS} from "./MCHistory";
 import IBIOSScene from "./IBIOSScene";
@@ -14,6 +14,7 @@ import {GfxRenderInstList} from "../gfx/render/GfxRenderInstManager";
 import {GfxrAttachmentSlot} from "../gfx/render/GfxRenderGraph";
 import {ResourceID} from "./ResourceIDs";
 import {ClockModule} from "./Clock";
+import {NUM_WARNING_FLARES} from "./Render/WarningVertexColorFlares";
 
 const scratchVec: vec3 = vec3.create();
 const halfVec: vec3 = vec3.fromValues(0.5, 0.5, 0.5);
@@ -700,7 +701,19 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.biosScene.multipassCubeGeometry.draw(this.biosScene, this.frontfaceRefractInstList, this.backfaceRefractInstList, params);
     }
 
-    private openingInit_0021e578() {
+    private drawWarningFlareTexSprites() {
+
+    }
+
+    private flareGrowFactor = 0;
+    private warningFlareFrame = 0;
+    private drawWarningFlares() {
+        this.flareGrowFactor = (((740.0 - (1160.0 - this.drawStableState.cameraPosition[2])) * 128.0) / 740.0) * 0.6;
+        this.biosScene.warningVertexColorFlaresGeometry.draw(this.biosScene, this.mainInstList, this.flareGrowFactor, this.warningFlareFrame);
+        this.warningFlareFrame = (this.warningFlareFrame + 1) % 201;
+    }
+
+    private initWarningScreenStuff() {
         this.fadeWarningTextOut = false;
     }
 
@@ -723,7 +736,7 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.requestedOverallOpeningState = openingState;
         this.openingInitAnimation();
         this.openingInitTowersFog();
-        this.openingInit_0021e578();
+        this.initWarningScreenStuff();
         this.openingInitTextFade();
         this.frameCounter = 0;
     }
@@ -796,7 +809,6 @@ export class OpeningModule extends BIOSModule<StableState> {
 
         switch (this.animationProcessingState) {
             case AnimationProcessingState.One:
-                // TODO: Boot ready logic
                 this.cameraPosition_ddd[2] = 4e-07;
                 let wantsNextSceneState = this.biosScene.wantsNextSceneState;
                 if (this.biosScene.wantsNextSceneState)
@@ -806,17 +818,6 @@ export class OpeningModule extends BIOSModule<StableState> {
                     this.animationProcessingState = AnimationProcessingState.Two;
                 }
                 break;
-                this.cameraRoll_d = 0.0004;
-                if (this.frameCounter < 20 * 60 / 6) {
-                    this.cameraPosition_dd[2] = -0.00014;
-                } else {
-                    this.cameraPosition_dd[2] = 2.5e-05;
-                }
-                break;
-                if (this.frameCounter > 3 * 60) {
-                    this.animationProcessingState += 1;
-                    this.cameraPosition_dd[2] = 0.003;
-                }
             case AnimationProcessingState.Two:
                 if (this.frameCounter > 10 * 60)
                     this.animationReadyForTransitionToNextScreen = true;
@@ -932,6 +933,10 @@ export class OpeningModule extends BIOSModule<StableState> {
         }
     }
 
+    private drawWarningScreen() {
+        this.drawWarningFlares();
+    }
+
     private tickSCEText() {
         if (this.tickStableState.cameraPosition[2] > 18.0 && this.sceTextState === TextFadingState.NotYetFading) {
             this.sceTextState = TextFadingState.Fading;
@@ -1017,7 +1022,11 @@ export class OpeningModule extends BIOSModule<StableState> {
     }
 
     public draw(params: DrawParams) {
-        this.drawOpeningScreen();
+        if (this.overallOpeningState === OverallOpeningState.OpeningScreen) {
+            this.drawOpeningScreen();
+        } else if (this.overallOpeningState === OverallOpeningState.WarningScreen) {
+            this.drawWarningScreen();
+        }
 
         this.drawTextFade();
 
