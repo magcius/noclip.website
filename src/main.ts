@@ -144,6 +144,7 @@ import { IS_DEVELOPMENT } from './BuildVersion.js';
 import { GfxPlatform } from './gfx/platform/GfxPlatform.js';
 import { SaveState, SaveStateSerializer } from './SaveState.js';
 import ArrayBufferSlice from './ArrayBufferSlice.js';
+import { mountKartMode } from './KartMode.js';
 
 const sceneGroups: (string | SceneGroup)[] = [
     "Development",
@@ -453,6 +454,7 @@ class Main {
         this.animationLoop.onupdate = this.animationLoopOnUpdate.bind(this);
 
         this._makeUI();
+        mountKartMode(document.body);
 
         this.dataFetcher = new DataFetcher(this.ui.sceneSelect);
         await this.dataFetcher.init();
