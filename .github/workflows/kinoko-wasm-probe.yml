@@ -29,6 +29,7 @@ jobs:
       - name: Apply Emscripten portability fixes to the checked-out Kinoko source
         run: |
           sed -i '/-Wno-packed-bitfield-compat/d' third_party/Kinoko/CMakeLists.txt
+          sed -i '/-Wextra/a\    -Wno-unused-private-field' third_party/Kinoko/CMakeLists.txt
           sed -i '1i#include <algorithm>' third_party/Kinoko/source/egg/core/BitFlag.hh
           sed -i '1i#include <bit>' third_party/Kinoko/include/Common.hh
 
