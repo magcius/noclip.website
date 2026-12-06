@@ -69,15 +69,21 @@ jobs:
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
+          cat > build/kinoko-wasm-browser-test.html <<'EOF'
+          <!doctype html>
+          <body><script type="module">
+          import createModule from './kinoko-wasm-smoke.mjs';
+          await createModule();
+          document.body.dataset.wasm = 'ready';
+          </script></body>
+          EOF
           cat > build/kinoko-wasm-browser-test.mjs <<'EOF'
           import { chromium } from 'playwright';
-          import { pathToFileURL } from 'node:url';
           const browser = await chromium.launch({ headless: true });
           const page = await browser.newPage();
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
-          await page.goto(pathToFileURL(process.cwd() + '/build/kinoko-wasm-smoke.html').href).catch(() => {});
-          await page.setContent('<!doctype html><script type="module">import createModule from "./kinoko-wasm-smoke.mjs"; const m = await createModule(); document.body.dataset.wasm = "ready";</script>', { waitUntil: 'load' });
+          await page.goto('http://127.0.0.1:8765/kinoko-wasm-browser-test.html');
           await page.waitForFunction(() => document.body.dataset.wasm === 'ready');
           if (errors.length) throw new Error(errors.join('\\n'));
           await browser.close();
