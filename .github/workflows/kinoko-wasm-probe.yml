@@ -26,6 +26,9 @@ jobs:
           ref: 287ff3e48d94babe2cebe35f8122f869ed6f642c
           path: third_party/Kinoko
 
+      - name: Remove one Clang-incompatible warning flag for the WASM probe
+        run: sed -i '/-Wno-packed-bitfield-compat/d' third_party/Kinoko/CMakeLists.txt
+
       - name: Install Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
         with:
