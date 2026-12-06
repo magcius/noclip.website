@@ -41,6 +41,21 @@ jobs:
               "for (size_t i = 0; i < m_archives.size(); ++i) {\n        auto &archive = m_archives[i];",
           )
           path.write_text(source)
+          path = Path("third_party/Kinoko/source/game/system/map/MapdataCheckPoint.cc")
+          source = path.read_text()
+          source = source.replace(
+              "for (auto [i, prevID] : std::views::enumerate(checkpath->prev())) {",
+              "for (size_t i = 0; i < checkpath->prev().size(); ++i) {\n                auto prevID = checkpath->prev()[i];",
+          )
+          source = source.replace(
+              "for (auto [i, nextID] : std::views::enumerate(checkpath->next())) {",
+              "for (size_t i = 0; i < checkpath->next().size(); ++i) {\n                auto nextID = checkpath->next()[i];",
+          )
+          source = source.replace(
+              "for (auto [i, next] : std::views::enumerate(m_nextPoints)) {",
+              "for (size_t i = 0; i < m_nextPoints.size(); ++i) {\n        auto &next = m_nextPoints[i];",
+          )
+          path.write_text(source)
           PY
 
       - name: Install Emscripten SDK
