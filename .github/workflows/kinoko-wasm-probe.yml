@@ -52,3 +52,38 @@ jobs:
 
       - name: Compile the original Kinoko library
         run: cmake --build build/kinoko-wasm --target libkinoko --parallel 2
+
+      - name: Compile a browser-loadable WASM smoke module using Kinoko's endian utility
+        run: |
+          cat > build/kinoko-wasm-smoke.cc <<'EOF'
+          #include "Common.hh"
+          int main() {
+              return parse<u32>(0x78563412u, std::endian::big) == 0x12345678u ? 0 : 1;
+          }
+          EOF
+          em++ build/kinoko-wasm-smoke.cc -Ithird_party/Kinoko/include \\
+            -std=c++23 -O2 -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \\
+            -sEXIT_RUNTIME=1 -o build/kinoko-wasm-smoke.mjs
+
+      - name: Verify the WebAssembly module in headless Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          cat > build/kinoko-wasm-browser-test.mjs <<'EOF'
+          import { chromium } from 'playwright';
+          import { pathToFileURL } from 'node:url';
+          const browser = await chromium.launch({ headless: true });
+          const page = await browser.newPage();
+          const errors = [];
+          page.on('pageerror', error => errors.push(error.message));
+          await page.goto(pathToFileURL(process.cwd() + '/build/kinoko-wasm-smoke.html').href).catch(() => {});
+          await page.setContent('<!doctype html><script type="module">import createModule from "./kinoko-wasm-smoke.mjs"; const m = await createModule(); document.body.dataset.wasm = "ready";</script>', { waitUntil: 'load' });
+          await page.waitForFunction(() => document.body.dataset.wasm === 'ready');
+          if (errors.length) throw new Error(errors.join('\\n'));
+          await browser.close();
+          console.log('Browser instantiated the Kinoko-header WASM smoke module successfully.');
+          EOF
+          python3 -m http.server 8765 --directory build >/tmp/kinoko-http.log 2>&1 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID' EXIT
+          node build/kinoko-wasm-browser-test.mjs
