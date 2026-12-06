@@ -32,6 +32,16 @@ jobs:
           sed -i '/-Wextra/a\    -Wno-unused-private-field' third_party/Kinoko/CMakeLists.txt
           sed -i '1i#include <algorithm>' third_party/Kinoko/source/egg/core/BitFlag.hh
           sed -i '1i#include <bit>' third_party/Kinoko/include/Common.hh
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("third_party/Kinoko/source/game/system/MultiDvdArchive.cc")
+          source = path.read_text()
+          source = source.replace(
+              "for (auto [i, archive] : std::views::enumerate(m_archives)) {",
+              "for (size_t i = 0; i < m_archives.size(); ++i) {\n        auto &archive = m_archives[i];",
+          )
+          path.write_text(source)
+          PY
 
       - name: Install Emscripten SDK
         uses: mymindstorm/setup-emsdk@v14
