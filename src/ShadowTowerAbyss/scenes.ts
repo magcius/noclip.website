@@ -1,6 +1,6 @@
 import { mat4, vec3 } from 'gl-matrix';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
-import { CameraController } from '../Camera.js';
+import { CameraController, computeViewSpaceDepthFromWorldSpaceAABB } from '../Camera.js';
 import { White } from '../Color.js';
 import { AABB } from '../Geometry.js';
 import { DeviceProgram } from '../Program.js';
@@ -8,28 +8,33 @@ import { SceneContext, SceneDesc, SceneGroup } from '../SceneBase.js';
 import { SceneGfx, ViewerRenderInput } from '../viewer.js';
 import { LayerPanel, Panel } from '../ui.js';
 import { createBufferFromData } from '../gfx/helpers/BufferHelpers.js';
+import { setAttachmentStateSimple } from '../gfx/helpers/GfxMegaStateDescriptorHelpers.js';
 import { GfxShaderLibrary } from '../gfx/helpers/GfxShaderLibrary.js';
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
 import { makeSolidColorTexture2D } from '../gfx/helpers/TextureHelpers.js';
 import { fillMatrix4x4 } from '../gfx/helpers/UniformBufferHelpers.js';
-import { GfxBuffer, GfxBufferFrequencyHint, GfxBufferUsage, GfxCullMode, GfxDevice, GfxFormat, GfxInputLayout, GfxMipFilterMode, GfxProgram, GfxSampler, GfxTexFilterMode, GfxTexture, GfxVertexBufferFrequency, GfxWrapMode, makeTextureDescriptor2D } from '../gfx/platform/GfxPlatform.js';
-import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
+import { GfxBlendFactor, GfxBlendMode, GfxBuffer, GfxBufferFrequencyHint, GfxBufferUsage, GfxCullMode, GfxDevice, GfxFormat, GfxInputLayout, GfxMipFilterMode, GfxProgram, GfxSampler, GfxTexFilterMode, GfxTexture, GfxVertexBufferFrequency, GfxWrapMode, makeTextureDescriptor2D } from '../gfx/platform/GfxPlatform.js';
+import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
+import { GfxrAttachmentSlot, GfxrResolveTextureID } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
-import { GfxRenderInstList } from '../gfx/render/GfxRenderInstManager.js';
-import { parseStage, placeStages, Stage } from './map.js';
+import { GfxRendererLayer, GfxRenderInst, GfxRenderInstList, makeSortKey, setSortKeyDepth } from '../gfx/render/GfxRenderInstManager.js';
+import { parseStage, placeStages, Stage, vertexStride } from './map.js';
+import { AnimatedTexture } from './textureAnimation.js';
 
 class StageProgram extends DeviceProgram {
     public override both = `
 precision highp float;
 ${GfxShaderLibrary.MatrixLibrary}
-layout(std140) uniform ub_SceneParams { Mat4x4 u_ClipFromWorld; };
+layout(std140) uniform ub_SceneParams {
+    Mat4x4 u_ClipFromWorld;
+};
 uniform sampler2D u_Texture;
 varying vec2 v_TexCoord;
-varying vec3 v_Color;
+varying vec4 v_Color;
 #ifdef VERT
 layout(location = 0) in vec3 a_Position;
 layout(location = 1) in vec2 a_TexCoord;
-layout(location = 2) in vec3 a_Color;
+layout(location = 2) in vec4 a_Color;
 void mainVS() {
     gl_Position = UnpackMatrix(u_ClipFromWorld) * vec4(a_Position, 1.0);
     v_TexCoord = a_TexCoord;
@@ -39,8 +44,12 @@ void mainVS() {
 #ifdef FRAG
 void mainPS() {
     vec4 texel = texture(SAMPLER_2D(u_Texture), v_TexCoord);
+#ifdef TEXTURE_MIX
+    gl_FragColor = vec4(texel.rgb * v_Color.rgb, texel.a * v_Color.a);
+#else
     if (texel.a < 0.25) discard;
-    gl_FragColor = vec4(texel.rgb * v_Color, 1.0);
+    gl_FragColor = vec4(texel.rgb * v_Color.rgb, 1.0);
+#endif
 }
 #endif
 `;
@@ -53,12 +62,13 @@ class StageLayer {
     public vertices: GfxBuffer;
     public indices: GfxBuffer;
     public textures = new Map<string, GfxTexture>();
+    public animations = new Map<string, AnimatedTexture>();
     public draws: Stage['draws'];
 
-    constructor(device: GfxDevice, public number: number, public name: string, stage: Stage) {
+    constructor(device: GfxDevice, cache: GfxRenderCache, sampler: GfxSampler, public number: number, public name: string, stage: Stage) {
         this.draws = stage.draws;
         const point = vec3.create();
-        for (let i = 0; i < stage.vertices.length; i += 8) {
+        for (let i = 0; i < stage.vertices.length; i += vertexStride) {
             vec3.set(point, stage.vertices[i], stage.vertices[i + 1], stage.vertices[i + 2]);
             this.bounds.unionPoint(point);
         }
@@ -69,6 +79,8 @@ class StageLayer {
             device.uploadTextureData(texture, 0, [image.pixels]);
             this.textures.set(key, texture);
         }
+        for (const [name, layers] of stage.animations)
+            this.animations.set(name, new AnimatedTexture(cache, name, layers, stage.textures, this.textures, sampler));
     }
 
     public setVisible(visible: boolean): void {
@@ -83,10 +95,15 @@ class StageLayer {
     }
 }
 
+const surfaceBlend = setAttachmentStateSimple({ depthWrite: false }, {
+    blendMode: GfxBlendMode.Add, blendSrcFactor: GfxBlendFactor.SrcAlpha, blendDstFactor: GfxBlendFactor.OneMinusSrcAlpha,
+});
+
 class StageRenderer implements SceneGfx {
     private helper: GfxRenderHelper;
     private list = new GfxRenderInstList();
     private program: GfxProgram;
+    private animatedSurface: GfxProgram;
     private layout: GfxInputLayout;
     private sampler: GfxSampler;
     private white: GfxTexture;
@@ -98,13 +115,16 @@ class StageRenderer implements SceneGfx {
         this.helper = new GfxRenderHelper(device);
         const cache = this.helper.renderCache;
         this.program = cache.createProgram(new StageProgram());
+        const animatedSurface = new StageProgram();
+        animatedSurface.setDefineBool('TEXTURE_MIX', true);
+        this.animatedSurface = cache.createProgram(animatedSurface);
         this.layout = cache.createInputLayout({
             indexBufferFormat: GfxFormat.U32_R,
-            vertexBufferDescriptors: [{ byteStride: 32, frequency: GfxVertexBufferFrequency.PerVertex }],
+            vertexBufferDescriptors: [{ byteStride: vertexStride * 4, frequency: GfxVertexBufferFrequency.PerVertex }],
             vertexAttributeDescriptors: [
                 { location: 0, bufferIndex: 0, bufferByteOffset: 0, format: GfxFormat.F32_RGB },
                 { location: 1, bufferIndex: 0, bufferByteOffset: 12, format: GfxFormat.F32_RG },
-                { location: 2, bufferIndex: 0, bufferByteOffset: 20, format: GfxFormat.F32_RGB },
+                { location: 2, bufferIndex: 0, bufferByteOffset: 20, format: GfxFormat.F32_RGBA },
             ],
         });
         this.sampler = cache.createSampler({
@@ -116,7 +136,7 @@ class StageRenderer implements SceneGfx {
             const graph = new Map<number, Stage['links']>();
             for (const file of files) {
                 const stage = parseStage(file.buffer);
-                this.layers.push(new StageLayer(device, file.number, file.name, stage));
+                this.layers.push(new StageLayer(device, cache, this.sampler, file.number, file.name, stage));
                 graph.set(file.number, stage.links);
                 this.camera = stage.camera;
             }
@@ -153,6 +173,8 @@ class StageRenderer implements SceneGfx {
     }
 
     public render(device: GfxDevice, input: ViewerRenderInput): void {
+        const builder = this.helper.renderGraph.newGraphBuilder();
+        const mixed: { inst: GfxRenderInst, texture: GfxrResolveTextureID }[] = [];
         const manager = this.helper.renderInstManager;
         manager.setCurrentList(this.list);
         const template = this.helper.pushTemplateRenderInst();
@@ -168,14 +190,21 @@ class StageRenderer implements SceneGfx {
             fillMatrix4x4(template.mapUniformBufferF32(0), offs, this.clipFromStage);
             for (const draw of layer.draws) {
                 const inst = manager.newRenderInst();
-                inst.setSamplerBindingsFromTextureMappings([{ gfxTexture: layer.textures.get(draw.texture) ?? this.white, gfxSampler: this.sampler }]);
+                const animation = layer.animations.get(draw.texture);
+                if (animation) {
+                    mixed.push({ inst, texture: animation.render(builder, this.helper, input.time) });
+                    inst.setGfxProgram(this.animatedSurface);
+                    inst.setMegaStateFlags(surfaceBlend);
+                    inst.sortKey = setSortKeyDepth(makeSortKey(GfxRendererLayer.TRANSLUCENT), computeViewSpaceDepthFromWorldSpaceAABB(input.camera.viewMatrix, layer.bounds));
+                } else {
+                    inst.setSamplerBindingsFromTextureMappings([{ gfxTexture: layer.textures.get(draw.texture) ?? this.white, gfxSampler: this.sampler }]);
+                }
                 inst.setDrawCount(draw.count, draw.first);
                 manager.submitRenderInst(inst);
             }
         }
         manager.popTemplate();
 
-        const builder = this.helper.renderGraph.newGraphBuilder();
         const clear = opaqueBlackFullClearRenderPassDescriptor;
         const color = builder.createRenderTargetID(makeBackbufferDescSimple(GfxrAttachmentSlot.Color0, input, clear), 'Main Color');
         const depth = builder.createRenderTargetID(makeBackbufferDescSimple(GfxrAttachmentSlot.DepthStencil, input, clear), 'Main Depth');
@@ -183,7 +212,13 @@ class StageRenderer implements SceneGfx {
             pass.setDebugName('Map');
             pass.attachRenderTargetID(GfxrAttachmentSlot.Color0, color);
             pass.attachRenderTargetID(GfxrAttachmentSlot.DepthStencil, depth);
-            pass.exec((renderer) => this.list.drawOnPassRenderer(this.helper.renderCache, renderer));
+            for (const { texture } of mixed)
+                pass.attachResolveTexture(texture);
+            pass.exec((renderer, scope) => {
+                for (const { inst, texture } of mixed)
+                    inst.setSamplerBindingsFromTextureMappings([{ gfxTexture: scope.getResolveTextureForID(texture), gfxSampler: this.sampler }]);
+                this.list.drawOnPassRenderer(this.helper.renderCache, renderer);
+            });
         });
         this.helper.antialiasingSupport.pushPasses(builder, input, color);
         builder.resolveRenderTargetToExternalTexture(color, input.onscreenTexture);

@@ -28,6 +28,7 @@ interface StageTexture {
     width: number;
     height: number;
     pixels: Uint8Array;
+    rgba: boolean;
 }
 
 function readTextures(data: ArrayBufferSlice, used: Set<string>): Map<string, StageTexture> {
@@ -63,9 +64,20 @@ function readTextures(data: ArrayBufferSlice, used: Set<string>): Map<string, St
             GS.gsMemoryMapReadImagePSMT4_PSMCT32(pixels, vram, 0, tex.tbw, width, height, paletteBase, 0, alpha);
         else
             GS.gsMemoryMapReadImagePSMT8_PSMCT32(pixels, vram, 0, tex.tbw, width, height, paletteBase, alpha);
-        textures.set(key, { width, height, pixels });
+        textures.set(key, { width, height, pixels, rgba: tex.tcc === GS.GSTextureColorComponent.RGBA });
     }
     return textures;
+}
+
+export const vertexStride = 9;
+
+export interface TextureLayer {
+    texture: string;
+    stepU: number; stepV: number;
+    waveU: number; waveV: number; waveSpeed: number;
+    sizeU: number; sizeV: number; u: number; v: number;
+    color: number[];
+    blend: number;
 }
 
 export interface Stage {
@@ -73,6 +85,7 @@ export interface Stage {
     indices: Uint32Array;
     draws: { texture: string, first: number, count: number }[];
     textures: Map<string, StageTexture>;
+    animations: Map<string, TextureLayer[]>;
     camera: mat4;
     links: Map<number, vec3>;
 }
@@ -108,7 +121,7 @@ interface Mesh {
     world: mat4;
 }
 
-function readModel(sections: Map<string, ArrayBufferSlice>, baseLayers: Map<string, string>) {
+function readModel(sections: Map<string, ArrayBufferSlice>) {
     const meshes: Mesh[] = [];
     let world = mat4.create();
     for (const [tag, chunk] of children(assertExists(sections.get('MODL')))) {
@@ -123,7 +136,7 @@ function readModel(sections: Map<string, ArrayBufferSlice>, baseLayers: Map<stri
         const materialData = blockData(materialChunk);
         for (let m = 0; m < materialData.byteLength; m += 0x40) {
             const name = readString(materialData, m + 0x28, 8, false);
-            materials.push(baseLayers.get(name) ?? name);
+            materials.push(name);
         }
     }
     return { meshes, materials };
@@ -140,13 +153,29 @@ function placement(view: DataView, p: number): mat4 {
 export function parseStage(data: ArrayBufferSlice): Stage {
     assert(readString(data, 0, 4) === 'STAM' && data.createDataView().getUint32(4, true) === data.byteLength);
     const root = new Map(children(data));
-    const baseLayers = new Map<string, string>();
+    const animations = new Map<string, TextureLayer[]>();
     const effects = root.get('STTE');
     if (effects !== undefined) {
         for (const [tag, chunk] of children(effects)) {
             if (tag === 'MXTa') {
                 const id = chunk.createDataView().getUint16(0x1A, true);
-                baseLayers.set('TXMIX' + id.toString().padStart(3, '0'), readString(blockData(chunk), 0, 8, false));
+                const count = chunk.createDataView().getUint16(0x18, true) & 0xFFF;
+                const data = blockData(chunk), view = data.createDataView();
+                assert(count > 0 && count <= 8 && data.byteLength === count * 0x30, 'Invalid MXTa layers');
+                const layers: TextureLayer[] = [];
+                for (let p = 0; p < data.byteLength; p += 0x30) {
+                    const blend = view.getUint8(p + 0x28);
+                    assert(p === 0 || (blend === 0x01 || blend === 0x42 || blend === 0x48) && !(view.getUint8(p + 0x2A) & 1), 'Unsupported MXTa blend');
+                    layers.push({
+                        texture: readString(data, p, 8, false),
+                        stepU: view.getInt16(p + 8, true), stepV: view.getInt16(p + 0x0A, true),
+                        waveU: view.getInt16(p + 0x0C, true), waveV: view.getInt16(p + 0x0E, true), waveSpeed: view.getInt16(p + 0x10, true),
+                        color: Array.from(data.createTypedArray(Uint8Array, p + 0x14, 4), (v) => v / 128),
+                        sizeU: view.getFloat32(p + 0x18, true), sizeV: view.getFloat32(p + 0x1C, true),
+                        u: view.getFloat32(p + 0x20, true), v: view.getFloat32(p + 0x24, true), blend,
+                    });
+                }
+                animations.set('TXMIX' + id.toString().padStart(3, '0'), layers);
             }
         }
     }
@@ -171,7 +200,7 @@ export function parseStage(data: ArrayBufferSlice): Stage {
             const packet = mesh.info.getUint16(batch + 4, true) * 16;
             const stream = mesh.packets;
             assert(mesh.info.getUint16(batch + 8, true) === 1 + count * 2 && stream.getUint8(packet + 15) === 0x6D, 'Unsupported GEOM vertex packet');
-            const first = vertices.length / 8;
+            const first = vertices.length / vertexStride;
             for (let j = 0; j < count; j++) {
                 const v = packet + 16 + j * 32;
                 vec3.set(pos, stream.getInt16(v, true), stream.getInt16(v + 2, true), stream.getInt16(v + 4, true));
@@ -183,6 +212,7 @@ export function parseStage(data: ArrayBufferSlice): Stage {
                 vertices.push(pos[0], -pos[1], -pos[2], stream.getInt16(v + 16, true) / 4096, stream.getInt16(v + 18, true) / 4096);
                 for (let c = 0; c < 3; c++)
                     vertices.push(light + stream.getInt16(v + 24 + c * 2, true) / 8192);
+                vertices.push(stream.getInt16(v + 30, true) / 4096);
                 if (j >= 2 && !(stream.getUint16(v + 6, true) & 0x8000)) {
                     const last = first + j;
                     indices.push(last - 2 + (j & 1), last - 1 - (j & 1), last);
@@ -193,7 +223,7 @@ export function parseStage(data: ArrayBufferSlice): Stage {
     const info = new Map(children(assertExists(root.get('STMI'))));
     const linkSlots = new Set<number>();
     const parts = blockData(assertExists(info.get('PARa'))).createDataView();
-    const model = readModel(root, baseLayers);
+    const model = readModel(root);
     for (let p = 0; p < parts.byteLength; p += 0x30) {
         linkSlots.add(parts.getInt16(p + 0x1E, true));
         const index = parts.getInt16(p + 0x18, true);
@@ -201,7 +231,7 @@ export function parseStage(data: ArrayBufferSlice): Stage {
             appendMesh(assertExists(model.meshes[index], 'stage mesh'), placement(parts, p), model.materials);
     }
     const objectFiles = Array.from(children(assertExists(root.get('STOI'))));
-    const objects = objectFiles.filter(([tag]) => tag === 'STAM').map(([, file]) => readModel(new Map(children(file)), baseLayers));
+    const objects = objectFiles.filter(([tag]) => tag === 'STAM').map(([, file]) => readModel(new Map(children(file))));
     const placements = blockData(assertExists(info.get('OBJa'))).createDataView();
     const meshTransform = mat4.create();
     for (let p = 0; p < placements.byteLength; p += 0x30) {
@@ -221,7 +251,17 @@ export function parseStage(data: ArrayBufferSlice): Stage {
         draws.push({ texture, first, count: group.length });
         first += group.length;
     }
-    const textures = readTextures(blockData(assertExists(root.get('TDIC'))), new Set(groups.keys()));
+    const used = new Set(groups.keys());
+    for (const [name, layers] of animations) {
+        if (!used.has(name))
+            animations.delete(name);
+        else
+            for (const layer of layers)
+                used.add(layer.texture);
+    }
+    const textures = readTextures(blockData(assertExists(root.get('TDIC'))), used);
+    for (const layers of animations.values())
+        assert(layers.every((layer) => textures.has(layer.texture)), 'Missing MXTa source texture');
     const start = blockData(assertExists(info.get('SYSa'))).createDataView();
     const links = new Map<number, vec3>();
     for (const slot of linkSlots) {
@@ -252,5 +292,5 @@ export function parseStage(data: ArrayBufferSlice): Stage {
         }
     }
     setMatrixTranslation(camera, [x, 145 - floorY, -z]);
-    return { vertices: new Float32Array(vertices), indices, draws, textures, camera, links };
+    return { vertices: new Float32Array(vertices), indices, draws, textures, animations, camera, links };
 }
