@@ -1,0 +1,48 @@
+name: Kinoko WebAssembly compatibility probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feat/kinoko-wasm-integration
+    paths:
+      - .github/workflows/kinoko-wasm-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compile-libkinoko:
+    name: Compile upstream libkinoko with Emscripten
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out noclip.website fork
+        uses: actions/checkout@v4
+
+      - name: Check out pinned Kinoko source
+        uses: actions/checkout@v4
+        with:
+          repository: vabold/Kinoko
+          ref: 287ff3e48d94babe2cebe35f8122f869ed6f642c
+          path: third_party/Kinoko
+
+      - name: Install Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 4.0.10
+          actions-cache-folder: emsdk-cache
+
+      - name: Show toolchain versions
+        run: |
+          emcc --version
+          cmake --version
+          ninja --version
+
+      - name: Configure Kinoko for WebAssembly
+        run: |
+          emcmake cmake -S third_party/Kinoko -B build/kinoko-wasm -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_STANDARD=23
+
+      - name: Compile the original Kinoko library
+        run: cmake --build build/kinoko-wasm --target libkinoko --parallel 2
