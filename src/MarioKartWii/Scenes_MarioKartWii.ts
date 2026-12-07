@@ -4,6 +4,7 @@
 import * as Viewer from '../viewer.js';
 import * as UI from '../ui.js';
 import * as BRRES from '../rres/brres.js';
+import { createKinokoPhysics, KinokoPhysics } from './KinokoPhysics.js';
 import * as U8 from '../rres/u8.js';
 import * as Yaz0 from '../Common/Compression/Yaz0.js';
 
@@ -118,6 +119,7 @@ class MarioKartWiiRenderer {
     public eggLightManager: EggLightManager | null = null;
     public baseObjects: BaseObject[] = [];
     public modelCache = new ModelCache();
+    public kinokoPhysics: KinokoPhysics | null = null;
 
     constructor(context: SceneContext, public commonCache: CommonCache) {
         this.renderHelper = new GXRenderHelperGfx(context.device, context);
@@ -188,6 +190,7 @@ class MarioKartWiiRenderer {
 
     protected prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {
         this.animationController.setTimeInMilliseconds(viewerInput.time);
+        this.kinokoPhysics?.update(viewerInput.time);
 
         if (this.eggDOF !== null)
             this.eggDOF.updateScroll(this.animationController.getTimeInFrames() * 2.0);
@@ -250,6 +253,7 @@ class MarioKartWiiRenderer {
     }
 
     public destroy(device: GfxDevice): void {
+        this.kinokoPhysics?.destroy();
         this.renderHelper.destroy();
         this.textureHolder.destroy(device);
         this.modelCache.destroy(device);
@@ -954,9 +958,9 @@ class MarioKartWiiSceneDesc implements Viewer.SceneDesc {
         }
     }
 
-    public static async createSceneFromU8Archive(context: SceneContext, arc: U8.U8Archive): Promise<MarioKartWiiRenderer> {
+    public static async createSceneFromU8Archive(context: SceneContext, arc: U8.U8Archive, commonSZS?: ArrayBufferSlice): Promise<MarioKartWiiRenderer> {
         const commonCache = await context.dataShare.ensureObject(`MarioKartWii/CommonCache`, async () => {
-            const buffer = await context.dataFetcher.fetchData(`MarioKartWii/Race/Common.szs`);
+            const buffer = commonSZS ?? await context.dataFetcher.fetchData(`MarioKartWii/Race/Common.szs`);
             return new CommonCache(await loadSZS(buffer));
         });
 
@@ -1013,8 +1017,13 @@ class MarioKartWiiSceneDesc implements Viewer.SceneDesc {
     }
 
     public async createScene(device: GfxDevice, context: SceneContext): Promise<Viewer.SceneGfx> {
-        const courseSZS = await context.dataFetcher.fetchData(`MarioKartWii/Race/Course/${this.id}.szs`);
-        return MarioKartWiiSceneDesc.createSceneFromU8Archive(context, await loadSZS(courseSZS));
+        const [courseSZS, commonSZS] = await Promise.all([
+            context.dataFetcher.fetchData(`MarioKartWii/Race/Course/${this.id}.szs`),
+            context.dataFetcher.fetchData('MarioKartWii/Race/Common.szs'),
+        ]);
+        const renderer = await MarioKartWiiSceneDesc.createSceneFromU8Archive(context, await loadSZS(courseSZS), commonSZS);
+        renderer.kinokoPhysics = await createKinokoPhysics(context, this.id, commonSZS, courseSZS);
+        return renderer;
     }
 }
 
