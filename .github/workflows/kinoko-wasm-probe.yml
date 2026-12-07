@@ -140,7 +140,7 @@ jobs:
           cp build/kinoko-wasm/kinoko.mjs "$RUNNER_TEMP/kinoko.mjs"
           cp build/kinoko-wasm/kinoko.wasm "$RUNNER_TEMP/kinoko.wasm"
           git fetch origin "$GITHUB_REF_NAME"
-          git checkout -B "$GITHUB_REF_NAME" "origin/$GITHUB_REF_NAME"
+          git checkout -B "$GITHUB_REF_NAME" FETCH_HEAD
           mkdir -p src/MarioKartWii/kinoko
           cp "$RUNNER_TEMP/kinoko.mjs" src/MarioKartWii/kinoko/kinoko.mjs
           cp "$RUNNER_TEMP/kinoko.wasm" src/MarioKartWii/kinoko/kinoko.wasm
