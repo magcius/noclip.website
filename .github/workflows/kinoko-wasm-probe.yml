@@ -39,8 +39,8 @@ jobs:
           path = Path("third_party/Kinoko/source/game/system/MultiDvdArchive.cc")
           source = path.read_text()
           source, count = re.subn(
-              r"for\\s*\\(auto\\s*\\[i,\\s*archive\\]\\s*:\\s*std::views::enumerate\\(m_archives\\)\\)\\s*\\{",
-              "for (size_t i = 0; i < m_archives.size(); ++i) {\\n        auto &archive = m_archives[i];",
+              r"for\s*\(auto\s*\[i,\s*archive\]\s*:\s*std::views::enumerate\(m_archives\)\)\s*\{",
+              "for (size_t i = 0; i < m_archives.size(); ++i) {\n        auto &archive = m_archives[i];",
               source,
           )
           if count != 2:
@@ -54,15 +54,15 @@ jobs:
           replacements = [
               (
                   "for (auto [i, prevID] : std::views::enumerate(checkpath->prev())) {",
-                  "for (size_t i = 0; i < checkpath->prev().size(); ++i) {\\n                auto prevID = checkpath->prev()[i];",
+                  "for (size_t i = 0; i < checkpath->prev().size(); ++i) {\n                auto prevID = checkpath->prev()[i];",
               ),
               (
                   "for (auto [i, nextID] : std::views::enumerate(checkpath->next())) {",
-                  "for (size_t i = 0; i < checkpath->next().size(); ++i) {\\n                auto nextID = checkpath->next()[i];",
+                  "for (size_t i = 0; i < checkpath->next().size(); ++i) {\n                auto nextID = checkpath->next()[i];",
               ),
               (
                   "for (auto [i, next] : std::views::enumerate(m_nextPoints)) {",
-                  "for (size_t i = 0; i < m_nextPoints.size(); ++i) {\\n        auto &next = m_nextPoints[i];",
+                  "for (size_t i = 0; i < m_nextPoints.size(); ++i) {\n        auto &next = m_nextPoints[i];",
               ),
           ]
           for old, new in replacements:
@@ -99,8 +99,8 @@ jobs:
               return parse<u32>(0x78563412u, std::endian::big) == 0x12345678u ? 0 : 1;
           }
           EOF
-          em++ build/kinoko-wasm-smoke.cc -Ithird_party/Kinoko/include \\
-            -std=c++23 -O2 -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \\
+          em++ build/kinoko-wasm-smoke.cc -Ithird_party/Kinoko/include \
+            -std=c++23 -O2 -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \
             -sEXIT_RUNTIME=1 -o build/kinoko-wasm-smoke.mjs
 
       - name: Verify the WebAssembly module in headless Chromium
@@ -123,7 +123,7 @@ jobs:
           page.on('pageerror', error => errors.push(error.message));
           await page.goto('http://127.0.0.1:8765/kinoko-wasm-browser-test.html');
           await page.waitForFunction(() => document.body.dataset.wasm === 'ready');
-          if (errors.length) throw new Error(errors.join('\\n'));
+          if (errors.length) throw new Error(errors.join('\n'));
           await browser.close();
           console.log('Browser instantiated the Kinoko-header WASM smoke module successfully.');
           EOF
