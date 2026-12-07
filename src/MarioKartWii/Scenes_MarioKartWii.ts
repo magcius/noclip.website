@@ -4,7 +4,7 @@
 import * as Viewer from '../viewer.js';
 import * as UI from '../ui.js';
 import * as BRRES from '../rres/brres.js';
-import { createKinokoPhysics, KinokoPhysics } from './KinokoPhysics.js';
+import { createKinokoPhysics, KinokoPhysics, KinokoKartPose } from './KinokoPhysics.js';
 import * as U8 from '../rres/u8.js';
 import * as Yaz0 from '../Common/Compression/Yaz0.js';
 
@@ -120,6 +120,7 @@ class MarioKartWiiRenderer {
     public baseObjects: BaseObject[] = [];
     public modelCache = new ModelCache();
     public kinokoPhysics: KinokoPhysics | null = null;
+    public playerKart: PlayerKartRenderer | null = null;
 
     constructor(context: SceneContext, public commonCache: CommonCache) {
         this.renderHelper = new GXRenderHelperGfx(context.device, context);
@@ -191,6 +192,8 @@ class MarioKartWiiRenderer {
     protected prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {
         this.animationController.setTimeInMilliseconds(viewerInput.time);
         this.kinokoPhysics?.update(viewerInput.time);
+        if (this.playerKart !== null && this.kinokoPhysics !== null)
+            this.playerKart.setPose(this.kinokoPhysics.pose);
 
         if (this.eggDOF !== null)
             this.eggDOF.updateScroll(this.animationController.getTimeInFrames() * 2.0);
@@ -345,6 +348,45 @@ class CourseBGRenderer implements BaseObject {
     public modelMatrix = mat4.create();
 
     constructor(public modelInstance: MDL0ModelInstance) {
+    }
+
+    public setVertexColorsEnabled(v: boolean): void {
+        this.modelInstance.setVertexColorsEnabled(v);
+    }
+
+    public setTexturesEnabled(v: boolean): void {
+        this.modelInstance.setTexturesEnabled(v);
+    }
+
+    public bindLightSetting(lightSetting: BRRES.LightSetting): void {
+        this.modelInstance.bindLightSetting(lightSetting);
+    }
+
+    public prepareToRender(device: GfxDevice, renderInstManager: GfxRenderInstManager, viewerInput: Viewer.ViewerRenderInput): void {
+        if (!this.visible)
+            return;
+        mat4.copy(this.modelInstance.modelMatrix, this.modelMatrix);
+        this.modelInstance.prepareToRender(device, renderInstManager, viewerInput);
+    }
+
+    public destroy(device: GfxDevice): void {
+    }
+}
+
+class PlayerKartRenderer implements BaseObject {
+    public visible = true;
+    public modelMatrix = mat4.create();
+
+    constructor(public modelInstance: MDL0ModelInstance) {
+    }
+
+    public setPose(pose: KinokoKartPose): void {
+        mat4.fromRotationTranslationScale(
+            this.modelMatrix,
+            pose.rotation as [number, number, number, number],
+            [pose.position[0] * scaleFactor, pose.position[1] * scaleFactor, pose.position[2] * scaleFactor],
+            [scaleFactor, scaleFactor, scaleFactor],
+        );
     }
 
     public setVertexColorsEnabled(v: boolean): void {
@@ -958,6 +1000,33 @@ class MarioKartWiiSceneDesc implements Viewer.SceneDesc {
         }
     }
 
+    private static findBRRESFiles(dir: U8.U8Dir, prefix: string = ''): string[] {
+        const files: string[] = [];
+        for (const file of dir.files) {
+            if (file.name.toLowerCase().endsWith('.brres'))
+                files.push(prefix + file.name);
+        }
+        for (const subdir of dir.subdirs)
+            files.push(...this.findBRRESFiles(subdir, prefix + subdir.name + '/'));
+        return files;
+    }
+
+    private static createPlayerKart(device: GfxDevice, renderer: MarioKartWiiRenderer, kartArc: U8.U8Archive): PlayerKartRenderer {
+        const brresPaths = this.findBRRESFiles(kartArc.root);
+        for (const path of brresPaths) {
+            const rres = renderer.modelCache.ensureRRES(device, renderer, kartArc, `./${path}`);
+            const mdl0 = rres.mdl0.find((model) => /kart/i.test(model.name)) ?? rres.mdl0[0];
+            if (mdl0 === undefined)
+                continue;
+            const model = renderer.modelCache.modelCache.get(mdl0.name);
+            if (model === undefined)
+                continue;
+            const instance = this.createModelInstanceFromRRES(renderer, rres, mdl0.name);
+            return new PlayerKartRenderer(instance);
+        }
+        throw new Error('The Mario Standard Kart M model was not found in Race/Kart/mdf_kart-mr.szs.');
+    }
+
     public static async createSceneFromU8Archive(context: SceneContext, arc: U8.U8Archive, commonSZS?: ArrayBufferSlice): Promise<MarioKartWiiRenderer> {
         const commonCache = await context.dataShare.ensureObject(`MarioKartWii/CommonCache`, async () => {
             const buffer = commonSZS ?? await context.dataFetcher.fetchData(`MarioKartWii/Race/Common.szs`);
@@ -1023,6 +1092,10 @@ class MarioKartWiiSceneDesc implements Viewer.SceneDesc {
         ]);
         const renderer = await MarioKartWiiSceneDesc.createSceneFromU8Archive(context, await loadSZS(courseSZS), commonSZS);
         renderer.kinokoPhysics = await createKinokoPhysics(context, this.id, commonSZS, courseSZS);
+        const kartSZS = await context.dataFetcher.fetchData('MarioKartWii/Race/Kart/mdf_kart-mr.szs');
+        const kartArchive = await loadSZS(kartSZS);
+        renderer.playerKart = MarioKartWiiSceneDesc.createPlayerKart(context.device, renderer, kartArchive);
+        renderer.baseObjects.push(renderer.playerKart);
         return renderer;
     }
 }
