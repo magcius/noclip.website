@@ -90,9 +90,18 @@ int kinoko_init(int course, int character, int vehicle) {
     auto *sceneCreator = EGG::egg_new<Host::SceneCreatorDynamic>();
     s_sceneManager = EGG::egg_new<EGG::SceneManager>(sceneCreator);
     s_sceneManager->changeScene(0);
-    s_sceneManager->calc();
+
+    // SceneCreatorDynamic may need more than one calc() pass to finish creating
+    // the race scene and its kart objects. Do not report a false initialization
+    // failure just because the kart manager is not available on the first pass.
     float initialPose[7];
-    return CopyKartPose(initialPose) ? 0 : 7;
+    for (int frame = 0; frame < 120; ++frame) {
+        s_sceneManager->calc();
+        if (CopyKartPose(initialPose))
+            return 0;
+    }
+
+    return 7;
 }
 
 int kinoko_step(unsigned int buttons, float stickX, float stickY, int trick, float *outPose) {
