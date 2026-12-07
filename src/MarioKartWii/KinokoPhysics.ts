@@ -1,4 +1,5 @@
 import type { SceneContext } from '../SceneBase.js';
+import type ArrayBufferSlice from '../ArrayBufferSlice.js';
 
 interface KinokoModule {
     FS: {
@@ -134,7 +135,7 @@ export class KinokoPhysics {
     }
 }
 
-export async function createKinokoPhysics(context: SceneContext, courseId: string, commonBuffer?: import('../ArrayBufferSlice.js').default, courseBuffer?: import('../ArrayBufferSlice.js').default): Promise<KinokoPhysics> {
+export async function createKinokoPhysics(context: SceneContext, courseId: string, commonBuffer?: ArrayBufferSlice, courseBuffer?: ArrayBufferSlice): Promise<KinokoPhysics> {
     const course = COURSE_IDS[courseId];
     if (course === undefined)
         throw new Error(`Kinoko does not have a course mapping for ${courseId}.`);
