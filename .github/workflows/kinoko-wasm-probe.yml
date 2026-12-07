@@ -94,14 +94,14 @@ jobs:
 
       - name: Link the Kinoko race bridge into a browser-loadable WebAssembly module
         run: |
-          LIBKINOKO=$(find build/kinoko-wasm -type f -name 'liblibkinoko.a' -o -name 'libkinoko.a' | head -n 1)
+          LIBKINOKO=$(find build/kinoko-wasm -type f \\( -name 'liblibkinoko.a' -o -name 'libkinoko.a' \\) | head -n 1)
           test -n "$LIBKINOKO"
-          em++ third_party/kinoko-wasm/bridge.cc "$LIBKINOKO" \\
-            -Ithird_party/Kinoko/include -Ithird_party/Kinoko/source \\
-            -std=c++23 -O2 --no-entry \\
-            -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \\
-            -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 \\
-            -sEXPORTED_FUNCTIONS='["_kinoko_init","_kinoko_step","_kinoko_get_pose"]' \\
+          em++ third_party/kinoko-wasm/bridge.cc "$LIBKINOKO" \
+            -Ithird_party/Kinoko/include -Ithird_party/Kinoko/source \
+            -std=c++23 -O2 --no-entry \
+            -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \
+            -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 \
+            -sEXPORTED_FUNCTIONS='["_kinoko_init","_kinoko_step","_kinoko_get_pose"]' \
             -o build/kinoko-wasm/kinoko.mjs
 
       - name: Verify the WebAssembly module in headless Chromium
