@@ -49,9 +49,9 @@ bool CopyKartPose(float *outPose) {
     outPose[0] = pos.x;
     outPose[1] = pos.y;
     outPose[2] = pos.z;
-    outPose[3] = rot.x;
-    outPose[4] = rot.y;
-    outPose[5] = rot.z;
+    outPose[3] = rot.v.x;
+    outPose[4] = rot.v.y;
+    outPose[5] = rot.v.z;
     outPose[6] = rot.w;
     return true;
 }
