@@ -107,7 +107,15 @@ jobs:
             -sEXPORTED_RUNTIME_METHODS='["FS"]' \
             -o build/kinoko-wasm/kinoko.mjs
 
-      - name: Verify the WebAssembly module in headless Chromium
+      - name: Download Luigi Circuit race archives for the initialization test
+        run: |
+          mkdir -p build/MarioKartWii/Race/Course
+          curl --fail --location --retry 3 --output build/MarioKartWii/Race/Common.szs https://z.noclip.website/MarioKartWii/Race/Common.szs
+          curl --fail --location --retry 3 --output build/MarioKartWii/Race/Course/beginner_course.szs https://z.noclip.website/MarioKartWii/Race/Course/beginner_course.szs
+          test -s build/MarioKartWii/Race/Common.szs
+          test -s build/MarioKartWii/Race/Course/beginner_course.szs
+
+      - name: Initialize real Kinoko physics for Luigi Circuit in headless Chromium
         run: |
           npm install --no-save playwright
           npx playwright install --with-deps chromium
@@ -115,22 +123,54 @@ jobs:
           <!doctype html>
           <body><script type="module">
           import createModule from './kinoko-wasm/kinoko.mjs';
+
           const module = await createModule();
-          if (typeof module._kinoko_init !== 'function' || typeof module._kinoko_step !== 'function') throw new Error('Kinoko bridge exports missing');
-          document.body.dataset.wasm = 'ready';
+          if (typeof module._kinoko_init !== 'function' || typeof module._kinoko_step !== 'function')
+            throw new Error('Kinoko bridge exports missing');
+
+          const [commonResponse, courseResponse] = await Promise.all([
+            fetch('/MarioKartWii/Race/Common.szs'),
+            fetch('/MarioKartWii/Race/Course/beginner_course.szs'),
+          ]);
+          if (!commonResponse.ok || !courseResponse.ok)
+            throw new Error(`Could not load Luigi Circuit archives: Common.szs=${commonResponse.status}, beginner_course.szs=${courseResponse.status}`);
+
+          const [commonBytes, courseBytes] = await Promise.all([
+            commonResponse.arrayBuffer(),
+            courseResponse.arrayBuffer(),
+          ]);
+          module.FS.mkdirTree('/Race/Course');
+          module.FS.writeFile('/Race/Common.szs', new Uint8Array(commonBytes));
+          module.FS.writeFile('/Race/Course/beginner_course.szs', new Uint8Array(courseBytes));
+
+          const initResult = module._kinoko_init(8, 0, 1);
+          if (initResult !== 0)
+            throw new Error(`Kinoko beginner_course initialization failed with code ${initResult}`);
+
+          const posePtr = module._malloc(7 * Float32Array.BYTES_PER_ELEMENT);
+          if (!posePtr)
+            throw new Error('Kinoko initialized but could not allocate kart pose memory');
+          const poseResult = module._kinoko_get_pose(posePtr);
+          if (poseResult !== 0)
+            throw new Error(`Kinoko initialized but could not read the player kart pose: ${poseResult}`);
+          const pose = Array.from(module.HEAPF32.slice(posePtr >>> 2, (posePtr >>> 2) + 7));
+          if (!pose.every(Number.isFinite))
+            throw new Error('Kinoko returned a non-finite player kart pose');
+
+          document.body.dataset.result = 'success';
+          document.body.textContent = 'Kinoko initialized beginner_course and returned a valid player kart pose: ' + pose.join(', ');
           </script></body>
           EOF
           cat > build/kinoko-wasm-browser-test.mjs <<'EOF'
           import { chromium } from 'playwright';
           const browser = await chromium.launch({ headless: true });
           const page = await browser.newPage();
-          const errors = [];
-          page.on('pageerror', error => errors.push(error.message));
+          page.on('console', message => { if (message.type() === 'error') console.error(message.text()); });
+          page.on('pageerror', error => console.error(error.stack || error.message));
           await page.goto('http://127.0.0.1:8765/kinoko-wasm-browser-test.html');
-          await page.waitForFunction(() => document.body.dataset.wasm === 'ready');
-          if (errors.length) throw new Error(errors.join('\n'));
+          await page.waitForFunction(() => document.body.dataset.result === 'success', { timeout: 120000 });
+          console.log(await page.locator('body').innerText());
           await browser.close();
-          console.log('Browser instantiated the linked Kinoko physics bridge successfully.');
           EOF
           python3 -m http.server 8765 --directory build >/tmp/kinoko-http.log 2>&1 &
           SERVER_PID=$!
