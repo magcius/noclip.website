@@ -111,11 +111,11 @@ export class KinokoPhysics {
         const keys = this.context.inputManager.keysDown;
         while (this.accumulator >= 1 / 60) {
             const gamepad = Array.from(navigator.getGamepads()).find((pad) => pad !== null) ?? null;
-            const accelerate = keys.has('KeyW') || keys.has('ArrowUp') || !!gamepad?.buttons[0]?.pressed;
-            const brake = keys.has('KeyS') || keys.has('ArrowDown') || !!gamepad?.buttons[1]?.pressed;
-            const drift = keys.has('Space') || !!gamepad?.buttons[4]?.pressed;
-            const left = keys.has('KeyA') || keys.has('ArrowLeft');
-            const right = keys.has('KeyD') || keys.has('ArrowRight');
+            const accelerate = keys.has('KeyT') || !!gamepad?.buttons[0]?.pressed;
+            const brake = keys.has('KeyG') || !!gamepad?.buttons[1]?.pressed;
+            const drift = keys.has('KeyV') || !!gamepad?.buttons[4]?.pressed;
+            const left = keys.has('KeyF');
+            const right = keys.has('KeyH');
 
             let buttons = 0;
             if (accelerate) buttons |= 1;
