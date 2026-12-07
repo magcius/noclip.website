@@ -110,9 +110,10 @@ export class KinokoPhysics {
 
         const keys = this.context.inputManager.keysDown;
         while (this.accumulator >= 1 / 60) {
-            const accelerate = keys.has('KeyW') || keys.has('ArrowUp');
-            const brake = keys.has('KeyS') || keys.has('ArrowDown');
-            const drift = keys.has('Space');
+            const gamepad = Array.from(navigator.getGamepads()).find((pad) => pad !== null) ?? null;
+            const accelerate = keys.has('KeyW') || keys.has('ArrowUp') || !!gamepad?.buttons[0]?.pressed;
+            const brake = keys.has('KeyS') || keys.has('ArrowDown') || !!gamepad?.buttons[1]?.pressed;
+            const drift = keys.has('Space') || !!gamepad?.buttons[4]?.pressed;
             const left = keys.has('KeyA') || keys.has('ArrowLeft');
             const right = keys.has('KeyD') || keys.has('ArrowRight');
 
@@ -121,7 +122,8 @@ export class KinokoPhysics {
             if (brake) buttons |= 2;
             if (drift) buttons |= 2;
 
-            const stickX = left === right ? 0 : (left ? -1 : 1);
+            const keyboardStickX = left === right ? 0 : (left ? -1 : 1);
+            const stickX = keyboardStickX !== 0 ? keyboardStickX : Math.max(-1, Math.min(1, gamepad?.axes[0] ?? 0));
             const result = this.module._kinoko_step(buttons, stickX, 0, 0, this.posePtr);
             if (result !== 0)
                 throw new Error(`Kinoko simulation failed (error ${result}).`);
@@ -145,10 +147,11 @@ export async function createKinokoPhysics(context: SceneContext, courseId: strin
         courseBuffer ?? context.dataFetcher.fetchData(`MarioKartWii/Race/Course/${courseId}.szs`),
     ]);
 
-    const moduleURL = new URL('/kinoko/kinoko.mjs', window.location.href).href;
+    const appBaseURL = new URL('./', window.location.href);
+    const moduleURL = new URL('kinoko/kinoko.mjs', appBaseURL).href;
     const moduleFactory = (await import(/* webpackIgnore: true */ moduleURL)).default;
     const module: KinokoModule = await moduleFactory({
-        locateFile: (path: string) => new URL(`/kinoko/${path}`, window.location.href).href,
+        locateFile: (path: string) => new URL(`kinoko/${path}`, appBaseURL).href,
     });
 
     module.FS.mkdirTree('/Race/Course');
