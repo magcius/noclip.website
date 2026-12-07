@@ -134,14 +134,14 @@ export class KinokoPhysics {
     }
 }
 
-export async function createKinokoPhysics(context: SceneContext, courseId: string): Promise<KinokoPhysics> {
+export async function createKinokoPhysics(context: SceneContext, courseId: string, commonBuffer?: import('../ArrayBufferSlice.js').default, courseBuffer?: import('../ArrayBufferSlice.js').default): Promise<KinokoPhysics> {
     const course = COURSE_IDS[courseId];
     if (course === undefined)
         throw new Error(`Kinoko does not have a course mapping for ${courseId}.`);
 
     const [common, courseArchive] = await Promise.all([
-        context.dataFetcher.fetchData('MarioKartWii/Race/Common.szs'),
-        context.dataFetcher.fetchData(`MarioKartWii/Race/Course/${courseId}.szs`),
+        commonBuffer ?? context.dataFetcher.fetchData('MarioKartWii/Race/Common.szs'),
+        courseBuffer ?? context.dataFetcher.fetchData(`MarioKartWii/Race/Course/${courseId}.szs`),
     ]);
 
     const moduleURL = new URL('/kinoko/kinoko.mjs', window.location.href).href;
