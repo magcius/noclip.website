@@ -101,7 +101,8 @@ jobs:
             -std=c++23 -O2 --no-entry \
             -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \
             -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 \
-            -sEXPORTED_FUNCTIONS='["_kinoko_init","_kinoko_step","_kinoko_get_pose"]' \
+            -sEXPORTED_FUNCTIONS='["_kinoko_init","_kinoko_step","_kinoko_get_pose","_malloc","_free"]' \\
+            -sEXPORTED_RUNTIME_METHODS='["FS"]' \\
             -o build/kinoko-wasm/kinoko.mjs
 
       - name: Verify the WebAssembly module in headless Chromium
