@@ -94,7 +94,7 @@ jobs:
 
       - name: Link the Kinoko race bridge into a browser-loadable WebAssembly module
         run: |
-          LIBKINOKO=$(find build/kinoko-wasm -type f \\( -name 'liblibkinoko.a' -o -name 'libkinoko.a' \\) | head -n 1)
+          LIBKINOKO=$(find build/kinoko-wasm -type f \( -name 'liblibkinoko.a' -o -name 'libkinoko.a' \) | head -n 1)
           test -n "$LIBKINOKO"
           em++ third_party/kinoko-wasm/bridge.cc "$LIBKINOKO" \
             -Ithird_party/Kinoko/include -Ithird_party/Kinoko/source \
