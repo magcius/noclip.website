@@ -9,7 +9,7 @@ on:
       - .github/workflows/kinoko-wasm-probe.yml
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   compile-libkinoko:
@@ -134,3 +134,22 @@ jobs:
           SERVER_PID=$!
           trap 'kill $SERVER_PID' EXIT
           node build/kinoko-wasm-browser-test.mjs
+
+      - name: Publish the verified Kinoko WebAssembly runtime to the feature branch
+        run: |
+          cp build/kinoko-wasm/kinoko.mjs "$RUNNER_TEMP/kinoko.mjs"
+          cp build/kinoko-wasm/kinoko.wasm "$RUNNER_TEMP/kinoko.wasm"
+          git fetch origin "$GITHUB_REF_NAME"
+          git checkout -B "$GITHUB_REF_NAME" "origin/$GITHUB_REF_NAME"
+          mkdir -p src/MarioKartWii/kinoko
+          cp "$RUNNER_TEMP/kinoko.mjs" src/MarioKartWii/kinoko/kinoko.mjs
+          cp "$RUNNER_TEMP/kinoko.wasm" src/MarioKartWii/kinoko/kinoko.wasm
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/MarioKartWii/kinoko/kinoko.mjs src/MarioKartWii/kinoko/kinoko.wasm
+          if git diff --cached --quiet; then
+            echo "Kinoko WebAssembly runtime is already up to date."
+            exit 0
+          fi
+          git commit -m "Build browser Kinoko physics runtime"
+          git push origin "$GITHUB_REF_NAME"
