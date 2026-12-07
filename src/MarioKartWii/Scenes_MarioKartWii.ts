@@ -4,7 +4,8 @@
 import * as Viewer from '../viewer.js';
 import * as UI from '../ui.js';
 import * as BRRES from '../rres/brres.js';
-import { createKinokoPhysics, KinokoPhysics, KinokoKartPose } from './KinokoPhysics.js';
+import { createKinokoPhysics, KinokoPhysics } from './KinokoPhysics.js';
+import type { KinokoKartPose } from './KinokoPhysics.js';
 import * as U8 from '../rres/u8.js';
 import * as Yaz0 from '../Common/Compression/Yaz0.js';
 
@@ -97,6 +98,8 @@ function getModelInstance(baseObj: BaseObject): MDL0ModelInstance {
     if (baseObj instanceof SimpleObjectRenderer)
         return baseObj.modelInstance;
     else if (baseObj instanceof CourseBGRenderer)
+        return baseObj.modelInstance;
+    else if (baseObj instanceof PlayerKartRenderer)
         return baseObj.modelInstance;
     else if (baseObj instanceof MDL0ModelInstance)
         return baseObj;
