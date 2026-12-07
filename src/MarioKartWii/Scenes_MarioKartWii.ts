@@ -1016,15 +1016,20 @@ class MarioKartWiiSceneDesc implements Viewer.SceneDesc {
 
     private static createPlayerKart(device: GfxDevice, renderer: MarioKartWiiRenderer, kartArc: U8.U8Archive): PlayerKartRenderer {
         const brresPaths = this.findBRRESFiles(kartArc.root);
+        brresPaths.sort((a, b) => Number(/kart/i.test(b)) - Number(/kart/i.test(a)));
+        let fallback: { rres: BRRES.RRES; modelName: string } | null = null;
         for (const path of brresPaths) {
             const rres = renderer.modelCache.ensureRRES(device, renderer, kartArc, `./${path}`);
-            const mdl0 = rres.mdl0.find((model) => /kart/i.test(model.name)) ?? rres.mdl0[0];
-            if (mdl0 === undefined)
-                continue;
-            const model = renderer.modelCache.modelCache.get(mdl0.name);
-            if (model === undefined)
-                continue;
-            const instance = this.createModelInstanceFromRRES(renderer, rres, mdl0.name);
+            const mdl0 = rres.mdl0.find((model) => /kart/i.test(model.name));
+            if (mdl0 !== undefined && renderer.modelCache.modelCache.has(mdl0.name)) {
+                const instance = this.createModelInstanceFromRRES(renderer, rres, mdl0.name);
+                return new PlayerKartRenderer(instance);
+            }
+            if (fallback === null && rres.mdl0.length > 0)
+                fallback = { rres, modelName: rres.mdl0[0].name };
+        }
+        if (fallback !== null && renderer.modelCache.modelCache.has(fallback.modelName)) {
+            const instance = this.createModelInstanceFromRRES(renderer, fallback.rres, fallback.modelName);
             return new PlayerKartRenderer(instance);
         }
         throw new Error('The Mario Standard Kart M model was not found in Race/Kart/mdf_kart-mr.szs.');
