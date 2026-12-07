@@ -90,7 +90,9 @@ int kinoko_init(int course, int character, int vehicle) {
     auto *sceneCreator = EGG::egg_new<Host::SceneCreatorDynamic>();
     s_sceneManager = EGG::egg_new<EGG::SceneManager>(sceneCreator);
     s_sceneManager->changeScene(0);
-    return 0;
+    s_sceneManager->calc();
+    float initialPose[7];
+    return CopyKartPose(initialPose) ? 0 : 7;
 }
 
 int kinoko_step(unsigned int buttons, float stickX, float stickY, int trick, float *outPose) {
