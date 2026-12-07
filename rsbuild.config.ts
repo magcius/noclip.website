@@ -40,6 +40,8 @@ export default defineConfig({
     // at the root.
     copy: [
       { from: 'src/**/*.wasm', to: '[name][ext]' },
+      { from: 'src/MarioKartWii/kinoko/kinoko.mjs', to: 'kinoko/kinoko.mjs' },
+      { from: 'src/MarioKartWii/kinoko/kinoko.wasm', to: 'kinoko/kinoko.wasm' },
       { from: 'node_modules/librw/lib/librw.wasm', to: 'static/js/[name][ext]' },
       { from: 'src/vendor/basis_universal/basis_transcoder.wasm', to: 'static/js/[name][ext]' },
     ],
