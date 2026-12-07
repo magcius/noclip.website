@@ -7,6 +7,7 @@ on:
       - feat/kinoko-wasm-integration
     paths:
       - .github/workflows/kinoko-wasm-probe.yml
+      - third_party/kinoko-wasm/bridge.cc
 
 permissions:
   contents: write
