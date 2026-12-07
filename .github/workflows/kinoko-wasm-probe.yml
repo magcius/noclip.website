@@ -34,27 +34,39 @@ jobs:
           sed -i '1i#include <bit>' third_party/Kinoko/include/Common.hh
           python3 - <<'PY'
           from pathlib import Path
+          import re
+
           path = Path("third_party/Kinoko/source/game/system/MultiDvdArchive.cc")
           source = path.read_text()
-          source = source.replace(
-              "for (auto [i, archive] : std::views::enumerate(m_archives)) {",
-              "for (size_t i = 0; i < m_archives.size(); ++i) {\n        auto &archive = m_archives[i];",
+          source, count = re.subn(
+              r"for\\s*\\(auto\\s*\\[i,\\s*archive\\]\\s*:\\s*std::views::enumerate\\(m_archives\\)\\)\\s*\\{",
+              "for (size_t i = 0; i < m_archives.size(); ++i) {\\n        auto &archive = m_archives[i];",
+              source,
           )
+          if count != 2:
+              raise SystemExit(f"Expected to patch 2 MultiDvdArchive enumerate loops, patched {count}")
           path.write_text(source)
+          if "std::views::enumerate" in source:
+              raise SystemExit("MultiDvdArchive still contains unsupported std::views::enumerate")
+
           path = Path("third_party/Kinoko/source/game/system/map/MapdataCheckPoint.cc")
           source = path.read_text()
-          source = source.replace(
-              "for (auto [i, prevID] : std::views::enumerate(checkpath->prev())) {",
-              "for (size_t i = 0; i < checkpath->prev().size(); ++i) {\n                auto prevID = checkpath->prev()[i];",
-          )
-          source = source.replace(
-              "for (auto [i, nextID] : std::views::enumerate(checkpath->next())) {",
-              "for (size_t i = 0; i < checkpath->next().size(); ++i) {\n                auto nextID = checkpath->next()[i];",
-          )
-          source = source.replace(
-              "for (auto [i, next] : std::views::enumerate(m_nextPoints)) {",
-              "for (size_t i = 0; i < m_nextPoints.size(); ++i) {\n        auto &next = m_nextPoints[i];",
-          )
+          replacements = [
+              (
+                  "for (auto [i, prevID] : std::views::enumerate(checkpath->prev())) {",
+                  "for (size_t i = 0; i < checkpath->prev().size(); ++i) {\\n                auto prevID = checkpath->prev()[i];",
+              ),
+              (
+                  "for (auto [i, nextID] : std::views::enumerate(checkpath->next())) {",
+                  "for (size_t i = 0; i < checkpath->next().size(); ++i) {\\n                auto nextID = checkpath->next()[i];",
+              ),
+              (
+                  "for (auto [i, next] : std::views::enumerate(m_nextPoints)) {",
+                  "for (size_t i = 0; i < m_nextPoints.size(); ++i) {\\n        auto &next = m_nextPoints[i];",
+              ),
+          ]
+          for old, new in replacements:
+              source = source.replace(old, new)
           path.write_text(source)
           PY
 
