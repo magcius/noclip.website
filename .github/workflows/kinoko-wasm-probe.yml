@@ -92,17 +92,17 @@ jobs:
       - name: Compile the original Kinoko library
         run: cmake --build build/kinoko-wasm --target libkinoko --parallel 2
 
-      - name: Compile a browser-loadable WASM smoke module using Kinoko's endian utility
+      - name: Link the Kinoko race bridge into a browser-loadable WebAssembly module
         run: |
-          cat > build/kinoko-wasm-smoke.cc <<'EOF'
-          #include "Common.hh"
-          int main() {
-              return parse<u32>(0x78563412u, std::endian::big) == 0x12345678u ? 0 : 1;
-          }
-          EOF
-          em++ build/kinoko-wasm-smoke.cc -Ithird_party/Kinoko/include \
-            -std=c++23 -O2 -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \
-            -sEXIT_RUNTIME=1 -o build/kinoko-wasm-smoke.mjs
+          LIBKINOKO=$(find build/kinoko-wasm -type f -name 'liblibkinoko.a' -o -name 'libkinoko.a' | head -n 1)
+          test -n "$LIBKINOKO"
+          em++ third_party/kinoko-wasm/bridge.cc "$LIBKINOKO" \\
+            -Ithird_party/Kinoko/include -Ithird_party/Kinoko/source \\
+            -std=c++23 -O2 --no-entry \\
+            -sMODULARIZE -sEXPORT_ES6 -sENVIRONMENT=web \\
+            -sALLOW_MEMORY_GROWTH=1 -sSTACK_SIZE=1048576 \\
+            -sEXPORTED_FUNCTIONS='["_kinoko_init","_kinoko_step","_kinoko_get_pose"]' \\
+            -o build/kinoko-wasm/kinoko.mjs
 
       - name: Verify the WebAssembly module in headless Chromium
         run: |
@@ -111,8 +111,9 @@ jobs:
           cat > build/kinoko-wasm-browser-test.html <<'EOF'
           <!doctype html>
           <body><script type="module">
-          import createModule from './kinoko-wasm-smoke.mjs';
-          await createModule();
+          import createModule from './kinoko-wasm/kinoko.mjs';
+          const module = await createModule();
+          if (typeof module._kinoko_init !== 'function' || typeof module._kinoko_step !== 'function') throw new Error('Kinoko bridge exports missing');
           document.body.dataset.wasm = 'ready';
           </script></body>
           EOF
@@ -126,7 +127,7 @@ jobs:
           await page.waitForFunction(() => document.body.dataset.wasm === 'ready');
           if (errors.length) throw new Error(errors.join('\n'));
           await browser.close();
-          console.log('Browser instantiated the Kinoko-header WASM smoke module successfully.');
+          console.log('Browser instantiated the linked Kinoko physics bridge successfully.');
           EOF
           python3 -m http.server 8765 --directory build >/tmp/kinoko-http.log 2>&1 &
           SERVER_PID=$!
