@@ -32,6 +32,7 @@ export default defineConfig({
     template: './src/index.html',
   },
   output: {
+    ...(process.env.PAGES_BUILD === 'true' ? { assetPrefix: '/noclip.website-engine/' } : {}),
     target: 'web',
     // Mark Node.js built-in modules as external.
     externals: ['fs', 'path', 'url'],
