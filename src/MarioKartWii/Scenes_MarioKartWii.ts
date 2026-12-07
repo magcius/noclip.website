@@ -1099,11 +1099,19 @@ class MarioKartWiiSceneDesc implements Viewer.SceneDesc {
             context.dataFetcher.fetchData('MarioKartWii/Race/Common.szs'),
         ]);
         const renderer = await MarioKartWiiSceneDesc.createSceneFromU8Archive(context, await loadSZS(courseSZS), commonSZS);
-        renderer.kinokoPhysics = await createKinokoPhysics(context, this.id, commonSZS, courseSZS);
         const kartSZS = await context.dataFetcher.fetchData('MarioKartWii/Race/Kart/mdf_kart-mr.szs');
         const kartArchive = await loadSZS(kartSZS);
         renderer.playerKart = MarioKartWiiSceneDesc.createPlayerKart(context.device, renderer, kartArchive);
         renderer.baseObjects.push(renderer.playerKart);
+
+        // Physics is optional for rendering: a WASM initialization failure must not
+        // prevent the course itself from opening.
+        try {
+            renderer.kinokoPhysics = await createKinokoPhysics(context, this.id, commonSZS, courseSZS);
+        } catch (error) {
+            console.error('Kinoko physics failed to initialize; opening the course without physics.', error);
+        }
+
         return renderer;
     }
 }
