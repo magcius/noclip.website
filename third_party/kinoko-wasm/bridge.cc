@@ -64,7 +64,7 @@ int kinoko_init(int course, int character, int vehicle) {
     if (s_sceneManager)
         return 1;
 
-    if (course < 0 || course > static_cast<int>(Course::N64_Skyscraper))
+    if (course < 0 || (course > static_cast<int>(Course::N64_Skyscraper) && course != static_cast<int>(Course::Galaxy_Colosseum)))
         return 2;
     if (character < 0 || character >= static_cast<int>(Character::Max))
         return 3;
