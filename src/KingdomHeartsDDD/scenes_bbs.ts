@@ -1,5 +1,4 @@
 import { GfxDevice } from "../gfx/platform/GfxPlatform";
-import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { SceneContext, SceneDesc, SceneGroup } from "../SceneBase";
 import { FakeTextureHolder } from "../TextureHolder";
 import { COOL_BLUE_COLOR, EYE_ICON, MultiSelect, Panel } from "../ui";
@@ -311,7 +310,6 @@ Figure out why the shop moogle has its balloon upside down and aurora's crown is
     b01ls00 is also very messed up, has extra geometry not attached to skeleton
     g27dc00 has stray geometry as well
 Filter out objects that are meant for collision but still have visible geometry, usually the invisible walls in boss rooms
-Check for texture scrolling within PMOs themselves like DDD. Right now they are only from PMP material definitions
 Have better functions for parsing arc files instead of "parseXFromARC" convention
     Might be better to pass in a type to a generic function, or something like that
 Do another pass at animations for gimmicks (most were skipped during the first pass since the parsing still had an issue)

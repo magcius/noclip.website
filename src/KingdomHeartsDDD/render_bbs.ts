@@ -2,22 +2,14 @@ import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
 import { GfxBufferFrequencyHint, GfxBufferUsage, GfxFormat, GfxSampler, GfxVertexBufferFrequency } from "../gfx/platform/GfxPlatform";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxRoomRenderer, LuxShape, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture, LuxTextureAnimation, LuxTXA } from "./lux";
-import { BBSModel, BBSPMP, BBSShape } from "./bin_bbs";
+import { BBSModel, BBSShape } from "./bin_bbs";
 import { BBSShader } from "./shader";
 import { AABB } from "../Geometry";
 
 export class BBSRoomRenderer extends LuxRoomRenderer {
     protected setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void {
-        const bbsPMP = pmp as BBSPMP;
         const model = info.pmo as BBSModel;
-        const materials: LuxMaterialInstance[] = [];
-        for (let textureName of model.textureNames) {
-            const i = bbsPMP.tims.findIndex(t => t.name === textureName);
-            if (i >= 0) {
-                const tim = bbsPMP.tims[i];
-                materials.push(new LuxMaterialInstance({ textureName: tim.name, scrollX: tim.scrollX, scrollY: tim.scrollY, textureOffset: 0 }, [textures[i]], gfxSampler));
-            }
-        }
+        const materials = this.createMaterials(model, textures, gfxSampler);
         this.parts[i] = new ModelRenderer(cache, model.name, model, materials, [], undefined);
         const shiftMatrix = computeLuxShiftMatrix(info.scale, info.rotation, info.position);
         const bbox = this.parts[i].bbox.clone();
@@ -32,15 +24,7 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
             modelInstance.bbox.transform(this.objects[index].bbox, modelInstance.shiftMatrix);
             this.objects[index].instances.push(modelInstance);
         } else {
-            const bbsModel = model as BBSModel;
-            const materials: LuxMaterialInstance[] = Array(bbsModel.tims.length);
-            for (let i = 0; i < bbsModel.tims.length; i++) {
-                const tim = bbsModel.tims[i];
-                const globalIndex = textures.findIndex(t => t.name === tim.name);
-                if (globalIndex >= 0) {
-                    materials[i] = new LuxMaterialInstance({ textureName: tim.name, scrollX: tim.scrollX, scrollY: tim.scrollY, textureOffset: 0 }, [textures[globalIndex]], gfxSampler);
-                }
-            }
+            const materials = this.createMaterials(model, textures, gfxSampler);
             const renderer = new ModelRenderer(cache, instance.name, model, materials, [], animation);
             if (instance.name.toLowerCase().startsWith("p") && instance.name.substring(3, 5).toLowerCase() === "ex") {
                 // hide player spawn locations by default to sync with ui panel

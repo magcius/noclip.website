@@ -43,7 +43,6 @@ export interface DreamDropCTRT {
 }
 
 export interface DreamDropPMO extends LuxModel {
-    materials: LuxMaterial[];
     ctrts: DreamDropCTRT[];
 }
 

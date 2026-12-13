@@ -86,6 +86,7 @@ export interface LuxModel {
     pmpFlags: number;
     bbox: number[];
     shapes: LuxShape[];
+    materials: LuxMaterial[];
     skeleton?: Skeleton;
 }
 
@@ -753,6 +754,17 @@ export abstract class LuxRoomRenderer implements Destroyable {
         for (const mr of [...this.parts, ...this.objects]) {
             mr.destroy(device);
         }
+    }
+
+    protected createMaterials(model: LuxModel, textures: LuxTexture[], gfxSampler: GfxSampler): LuxMaterialInstance[] {
+        const materials: LuxMaterialInstance[] = Array(model.materials.length);
+        for (let i = 0; i < model.materials.length; i++) {
+            const texture = textures.find(t => t.name === model.materials[i].textureName);
+            if (texture && model.materials[i]) {
+                materials[i] = new LuxMaterialInstance(model.materials[i], [texture], gfxSampler);
+            }
+        }
+        return materials;
     }
 
     protected abstract setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[]): void;

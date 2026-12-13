@@ -1,6 +1,6 @@
 import { mat4, vec3 } from "gl-matrix";
 import { DreamDropParser } from "./bin";
-import { LuxBone, LuxModel, LuxModelInfo, LuxOLO, LuxPAM, LuxPMP, LuxPVD, LuxShape, LuxTextureAnimation, LuxTXA, LuxTXAFrame } from "./lux";
+import { LuxBone, LuxMaterial, LuxModel, LuxModelInfo, LuxOLO, LuxPAM, LuxPMP, LuxPVD, LuxShape, LuxTextureAnimation, LuxTXA, LuxTXAFrame } from "./lux";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { decodeBBSTIM2 } from "./texture";
 
@@ -63,21 +63,16 @@ export interface BBSPMP extends LuxPMP {
 }
 
 export interface BBSModel extends LuxModel {
-    textureNames: string[];
     tims: BBSTIM2[];
 }
 
 interface TIM2Info {
     offset: number;
     name: string;
-    scrollX: number;
-    scrollY: number;
 }
 
 export interface BBSTIM2 {
     name: string;
-    scrollX: number;
-    scrollY: number;
     data: ArrayBufferSlice;
 }
 
@@ -328,10 +323,8 @@ export class BBSParser extends DreamDropParser {
         for (let i = 0; i < textureCount; i++) {
             const dataOffset = this.getUint32();
             const name = this.getString(12);
-            const scrollX = this.getFloat();
-            const scrollY = this.getFloat();
-            this.offset += 8;
-            timInfos[i] = { name, offset: dataOffset, scrollX, scrollY };
+            this.offset += 16; // scroll x and y, always the same as the PMO materials (so skip here)
+            timInfos[i] = { name, offset: dataOffset };
         }
 
         const tims: BBSTIM2[] = Array(textureCount);
@@ -342,7 +335,7 @@ export class BBSParser extends DreamDropParser {
             this.offset = start + timInfos[i].offset + 16;
             const size = this.getUint32();
             const data = this.buffer.slice(start + timInfos[i].offset, start + timInfos[i].offset + size - 16);
-            tims[i] = { name: timInfos[i].name, scrollX: timInfos[i].scrollX, scrollY: timInfos[i].scrollY, data };
+            tims[i] = { name: timInfos[i].name, data };
         }
 
         return { pmos: pmos.filter(p => p.pmo !== undefined), tims: tims.filter(t => t !== undefined) };
@@ -369,12 +362,14 @@ export class BBSParser extends DreamDropParser {
             bbox[i] = this.getFloat();
         }
 
-        const textureNames = Array(textureCount);
-        const textureOffsets = Array(textureCount);
+        const materials: LuxMaterial[] = Array(textureCount);
         for (let i = 0; i < textureCount; i++) {
-            textureOffsets[i] = this.getUint32();
-            textureNames[i] = this.getString(12);
-            this.offset += 16; // scroll x and y could be here?
+            const textureOffset = this.getUint32();
+            const textureName = this.getString(12);
+            const scrollX = this.getFloat();
+            const scrollY = this.getFloat();
+            this.offset += 8;
+            materials[i] = { textureOffset, textureName, scrollX, scrollY };
         }
 
         const shapes: BBSShape[] = [];
@@ -393,14 +388,14 @@ export class BBSParser extends DreamDropParser {
 
         const tims: BBSTIM2[] = [];
         if (readTextures) {
-            for (let i = 0; i < textureCount; i++) {
-                if (textureOffsets[i] === 0) {
+            for (const material of materials) {
+                if (material.textureOffset === 0) {
                     continue;
                 }
-                this.offset = start + textureOffsets[i] + 16;
+                this.offset = start + material.textureOffset + 16;
                 const size = this.getUint32();
-                const data = this.buffer.slice(start + textureOffsets[i], start + textureOffsets[i] + size - 16);
-                tims.push({ name: textureNames[i], scrollX: 0, scrollY: 0, data });
+                const data = this.buffer.slice(start + material.textureOffset, start + material.textureOffset + size - 16);
+                tims.push({ name: material.textureName, data });
             }
         }
 
@@ -446,7 +441,7 @@ export class BBSParser extends DreamDropParser {
             skeleton = { skinnedBoneCount, skinWeightCount, bones };
         }
 
-        return { name, scale, flags, pmpFlags, bbox, shapes, skeleton, textureNames, tims };
+        return { name, scale, flags, pmpFlags, bbox, shapes, skeleton, materials, tims };
     }
 
     private getTXA(tims: BBSTIM2[], startOffset: number): LuxTXA[] {
