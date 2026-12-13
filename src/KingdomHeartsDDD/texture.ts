@@ -204,3 +204,29 @@ export function decodeBBSTIM2(data: ArrayBufferSlice): { rgba: Uint8Array, width
     return { rgba, width: tim2.width, height: tim2.height, format: tim2.pixelFormat };
 }
 
+function nextPower2(n: number): number {
+    return 1 << (32 - Math.clz32(n - 1));
+}
+
+export function padBBSTIM2(rgba: Uint8Array, width: number, height: number): { rgba: Uint8Array, width: number, height: number } {
+    // pad decoded tim2 for uvs to be scaled right
+    // "edge" pixels will be repeated in padded space
+    const paddedWidth = nextPower2(width);
+    const paddedHeight = nextPower2(height);
+    if (paddedWidth === width && paddedHeight === height) {
+        return { rgba, width, height };
+    }
+    const padded = new Uint8Array(paddedWidth * paddedHeight * 4);
+    for (let y = 0; y < paddedHeight; y++) {
+        const row = Math.min(y, height - 1) * width;
+        for (let x = 0; x < paddedWidth; x++) {
+            const src = (row + Math.min(x, width - 1)) * 4;
+            const dst = (y * paddedWidth + x) * 4;
+            padded[dst] = rgba[src];
+            padded[dst + 1] = rgba[src + 1];
+            padded[dst + 2] = rgba[src + 2];
+            padded[dst + 3] = rgba[src + 3];
+        }
+    }
+    return { rgba: padded, width: paddedWidth, height: paddedHeight };
+}

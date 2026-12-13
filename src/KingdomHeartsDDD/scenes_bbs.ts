@@ -10,7 +10,7 @@ import { BBS_ARC_BOSS, BBS_ARC_ENEMY, BBS_ARC_GIMMICK, BBS_ARC_NPC, BBS_ARC_PC, 
 import { BBS_DEFAULT_SETS, BBS_NO_CULL_ROOMS } from "./config/room";
 import { LuxObjectSet, LuxOLOInstance, LuxPVD, LuxRenderer, LuxRoomObjects, LuxSkeletalAnimation } from "./lux";
 import { BBSRoomRenderer } from "./render_bbs";
-import { decodeBBSTIM2, BBSTIM2Texture } from "./texture";
+import { decodeBBSTIM2, BBSTIM2Texture, padBBSTIM2 } from "./texture";
 
 function getCharaSubDirectory(name: string) {
     switch (name.substring(0, 1).toLowerCase()) {
@@ -206,8 +206,9 @@ class Renderer extends LuxRenderer {
         }
         this.textures = Array(tims.length);
         for (let i = 0; i < tims.length; i++) {
-            const { rgba, width, height, format } = decodeBBSTIM2(tims[i].data);
-            const t = new BBSTIM2Texture(device, tims[i].name, width, height, rgba, format);
+            const decoded = decodeBBSTIM2(tims[i].data);
+            const { rgba, width, height } = padBBSTIM2(decoded.rgba, decoded.width, decoded.height);
+            const t = new BBSTIM2Texture(device, tims[i].name, width, height, rgba, decoded.format);
             this.textures[i] = t;
         }
 
@@ -297,14 +298,6 @@ TODO
 
 ...applicable items from Dream Drop's todo and:
 
-Most models' eye/face textures have wrong UVs for some reason. They're either almost right or nightmare fuel
-    This issue, or another with the same symptoms, can happen with other parts, but is most common in the eye texture
-    It seems to have something to do with needing to scale by the texture width/height and only affects UVs that are single bytes.
-    I haven't been able to figure out a consistent way to scale by texture dimensions, since one way will work for some
-    models but not others and vice versa. Texture formats and other flags don't seem to have an effect. It could also
-    have to do with aspect ratio, rather than width and height, since the very few eye textures that do look right happen to be squares.
-    Also, some models will have random polygons seemingly with the wrong texture, however this is because back-face culling is needed for those parts
-    and therefore has nothing to do with the UV scaling issue
 Investigate webgl texture error in jb10 (possibly a mismatched texture header?)
 Confirm if rg01 and rg12 have slightly different names or not ("Outer Garden" vs "Outer Gardens")
 Redo the pipeline of OLO object model names to actual model files (since their location is not provided). It's a mess right now but mostly works
