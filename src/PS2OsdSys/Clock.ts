@@ -390,7 +390,7 @@ interface RenderPassResolveBinding {
  * due to depth sorting of the crystals with the orb sprites.
  */
 class RenderTargetStateTracker {
-    private instList: GfxRenderInstList = new GfxRenderInstList();
+    private instList: GfxRenderInstList = new GfxRenderInstList(null);
     private debugName: string = "";
     private resolveBindings: RenderPassResolveBinding[] = [];
     private hasBeenInitialized: boolean = false;
@@ -946,7 +946,7 @@ export class ClockModule extends BIOSModule<StableState> {
         const reflectDepthDesc = makeBackbufferDescSimple(GfxrAttachmentSlot.DepthStencil, clockDrawParams.viewerInput, standardFullClearRenderPassDescriptor);
 
         for (let p = 0; p < 2; ++p) {
-            const instList = new GfxRenderInstList();
+            const instList = new GfxRenderInstList(null);
             for (let i = 0; i < this.sortedRenderObjects.length; ++i) {
                 const renderObject = this.sortedRenderObjects[i];
                 if (renderObject instanceof CrystalRenderObject) {
@@ -971,7 +971,7 @@ export class ClockModule extends BIOSModule<StableState> {
                 pass.attachResolveTexture(reflectColorResolveTextureID);
                 pass.attachRenderTargetID(GfxrAttachmentSlot.Color0, clockDrawParams.mainColorTargetID);
                 pass.attachRenderTargetID(GfxrAttachmentSlot.DepthStencil, clockDrawParams.mainDepthTargetID);
-                const instList = new GfxRenderInstList();
+                const instList = new GfxRenderInstList(null);
                 this.biosScene.fullscreenBlitGeometry.draw(this.biosScene, instList, [30/128, 30/128, 30/128, 1],
                     { gfxTexture: null, gfxSampler: null, lateBinding: "reflect" }, true);
                 pass.exec((passRenderer, scope) => {
@@ -1344,7 +1344,7 @@ export class ClockModule extends BIOSModule<StableState> {
                 pass.setDebugName(`Vignette and Fade To Black`);
                 pass.attachRenderTargetID(GfxrAttachmentSlot.Color0, clockDrawParams.mainColorTargetID);
                 pass.attachRenderTargetID(GfxrAttachmentSlot.DepthStencil, clockDrawParams.mainDepthTargetID);
-                const instList = new GfxRenderInstList();
+                const instList = new GfxRenderInstList(null);
                 if (wantsVignette)
                     this.biosScene.clockVignetteGeometry.draw(this.biosScene, instList, 15, vignetteLerp);
                 if (wantsFadeToBlack)

@@ -16,6 +16,8 @@ import InputManager from "../InputManager";
 import FullscreenColorGeometry from "./Render/FullscreenColor";
 import ClockVignetteGeometry from "./Render/ClockVignette";
 import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares";
+import WarningTextureFlaresGeometry from "./Render/WarningTextureFlares";
+import WarningFogGeometry from "./Render/WarningFog";
 
 export default interface IBIOSScene {
     renderHelper: GfxRenderHelper;
@@ -27,6 +29,8 @@ export default interface IBIOSScene {
     openingFogGeometry: OpeningFogGeometry;
     openingFlaresGeometry: OpeningFlaresGeometry;
     warningVertexColorFlaresGeometry: WarningVertexColorFlaresGeometry;
+    warningTextureFlaresGeometry: WarningTextureFlaresGeometry;
+    warningFogGeometry: WarningFogGeometry;
     linesGeometry: LinesGeometry;
     multipassCubeGeometry: MultipassCubeGeometry;
     clockBGGeometry: ClockBGGeometry;

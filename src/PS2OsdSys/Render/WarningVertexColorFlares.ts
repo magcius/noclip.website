@@ -76,7 +76,10 @@ void main() {
 
     gl_Position = UnpackMatrix(u_ClipFromWorld) * vec4(t_Position, 1.0f);
 
-    v_Color = a_Color * pow(0.875, ${NUM_HISTORY_FRAMES - 1}.0 - float(gl_InstanceID));
+    v_Color = a_Color * 0.125 * pow(0.875, ${NUM_HISTORY_FRAMES - 1}.0 - float(gl_InstanceID));
+
+    float t_GrowFactor = u_GrowFactor_BaseFrame.x;
+    v_Color = v_Color * t_GrowFactor / 64.0 / 255.0;
 }
 `;
 
@@ -86,9 +89,7 @@ ${WarningVertexColorFlaresProgram.Common}
 in vec3 v_Color;
 
 void main() {
-    float t_GrowFactor = u_GrowFactor_BaseFrame.x;
-    vec3 Color = clamp(v_Color * t_GrowFactor / 64.0 / 255.0, vec3(0.0), vec3(1.0));
-    gl_FragColor = vec4(Color, 1.0);
+    gl_FragColor = vec4(v_Color, 1.0);
 }
 `;
 

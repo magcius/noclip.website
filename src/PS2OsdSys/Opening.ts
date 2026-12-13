@@ -1,7 +1,7 @@
 import {mat4, vec3, vec4} from "gl-matrix";
 import {assertExists, nArray} from "../util";
 import {CubeParams, NUM_CUBES} from "./Render/MultipassCube";
-import {clamp, lerp, MathConstants, setMatrixTranslation} from "../MathHelpers";
+import {clamp, lerp, lerpAngle, MathConstants, setMatrixTranslation} from "../MathHelpers";
 import {lerpAngleVec3, normalizeAngle, normalizeAngleVec3, normalLightMatrix, zeroMatrix} from "./Util";
 import TowersGeometry, {NUM_TOWERS, TOWER_GRID_HEIGHT, TOWER_GRID_WIDTH} from "./Render/Towers";
 import {NUM_HISTORY_SLOTS} from "./MCHistory";
@@ -15,6 +15,7 @@ import {GfxrAttachmentSlot} from "../gfx/render/GfxRenderGraph";
 import {ResourceID} from "./ResourceIDs";
 import {ClockModule} from "./Clock";
 import {NUM_WARNING_FLARES} from "./Render/WarningVertexColorFlares";
+import {NUM_WARNING_FOGS} from "./Render/WarningFog";
 
 const scratchVec: vec3 = vec3.create();
 const halfVec: vec3 = vec3.fromValues(0.5, 0.5, 0.5);
@@ -343,7 +344,7 @@ const FLARE_COLORS: vec4[] = [
 
 const FLARE_HISTORY_LEN = 128;
 
-const CUBE_BASE_TRANSLATIONS: number[] = [
+const OPENING_CUBE_BASE_TRANSLATIONS: number[] = [
     35679 / 10000, 5447 / 10000, 25932 / 10000,
     -9042 / 10000, -11173 / 10000, 37952 / 10000,
     32639 / 10000, -26491 / 10000, 41075 / 10000,
@@ -351,7 +352,17 @@ const CUBE_BASE_TRANSLATIONS: number[] = [
     -31017 / 10000, 22409 / 10000, 45429 / 10000,
 ];
 
-const CUBE_COLOR_BIAS: vec3 = [-16, -16, 24];
+const WARNING_CUBE_BASE_TRANSLATIONS: number[] = [
+    -104068 / 10000, 41636 / 10000, 50429 / 10000,
+    -129184 / 10000, -42708 / 10000, 43654 / 10000,
+    27639 / 10000, 1509 / 10000, 41075 / 10000,
+    40958 / 10000, -13173 / 10000, 30952 / 10000,
+    -24321 / 10000, 5447 / 10000, 27732 / 10000,
+];
+
+const OPENING_CUBE_COLOR_BIAS: vec3 = [-16, -16, 24];
+
+const WARNING_CUBE_COLOR_BIAS: vec3 = [0, 0, 0];
 
 const LIGHT_VECTOR_0: vec3 = [0, 0, -1];
 const LIGHT_VECTOR_1: vec3 = [0.5, 0.5, 0];
@@ -371,6 +382,9 @@ interface StableState {
     cameraRoll: number,
     cubeRotations: vec3[],
     cubeTranslations: vec3[],
+    warningFogZ: number[],
+    warningFogAlpha: number[],
+    warningFogRot: number[],
     sceTextAlpha: number,
     warningTextAlpha: number,
 }
@@ -383,6 +397,9 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
             cameraRoll: 0,
             cubeRotations: nArray(NUM_CUBES, vec3.create),
             cubeTranslations: nArray(NUM_CUBES, vec3.create),
+            warningFogZ: nArray(NUM_WARNING_FOGS, () => 0),
+            warningFogAlpha: nArray(NUM_WARNING_FOGS, () => 0),
+            warningFogRot: nArray(NUM_WARNING_FOGS, () => 0),
             sceTextAlpha: 0,
             warningTextAlpha: 0,
         };
@@ -396,6 +413,11 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
             vec3.copy(to.cubeRotations[i], from.cubeRotations[i]);
             vec3.copy(to.cubeTranslations[i], from.cubeTranslations[i]);
         }
+        for (let i = 0; i < NUM_WARNING_FOGS; ++i) {
+            to.warningFogZ[i] = from.warningFogZ[i];
+            to.warningFogAlpha[i] = from.warningFogAlpha[i];
+            to.warningFogRot[i] = from.warningFogRot[i];
+        }
         to.sceTextAlpha = from.sceTextAlpha;
         to.warningTextAlpha = from.warningTextAlpha;
     },
@@ -403,10 +425,15 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
     interpolateStableState: (out: StableState, a: StableState, b: StableState, alpha: number) => {
         out.frameCounter = lerp(a.frameCounter, b.frameCounter, alpha);
         vec3.lerp(out.cameraPosition, a.cameraPosition, b.cameraPosition, alpha);
-        out.cameraRoll = lerp(a.cameraRoll, b.cameraRoll, alpha);
+        out.cameraRoll = lerpAngle(a.cameraRoll, b.cameraRoll, alpha);
         for (let i = 0; i < NUM_CUBES; ++i) {
             lerpAngleVec3(out.cubeRotations[i], a.cubeRotations[i], b.cubeRotations[i], alpha);
             vec3.lerp(out.cubeTranslations[i], a.cubeTranslations[i], b.cubeTranslations[i], alpha);
+        }
+        for (let i = 0; i < NUM_WARNING_FOGS; ++i) {
+            out.warningFogZ[i] = lerp(a.warningFogZ[i], b.warningFogZ[i], alpha);
+            out.warningFogAlpha[i] = lerp(a.warningFogAlpha[i], b.warningFogAlpha[i], alpha);
+            out.warningFogRot[i] = lerpAngle(a.warningFogRot[i], b.warningFogRot[i], alpha);
         }
         out.sceTextAlpha = lerp(a.sceTextAlpha, b.sceTextAlpha, alpha);
         out.warningTextAlpha = lerp(a.warningTextAlpha, b.warningTextAlpha, alpha);
@@ -414,10 +441,10 @@ const STABLE_STATE_OPS: StableStateOps<StableState> = {
 };
 
 export class OpeningModule extends BIOSModule<StableState> {
-    public mainInstList = new GfxRenderInstList();
-    public backfaceRefractInstList = new GfxRenderInstList();
-    public frontfaceRefractInstList = new GfxRenderInstList();
-    public textInstList = new GfxRenderInstList();
+    public mainInstList = new GfxRenderInstList(null);
+    public backfaceRefractInstList = new GfxRenderInstList(null);
+    public frontfaceRefractInstList = new GfxRenderInstList(null);
+    public textInstList = new GfxRenderInstList(null);
 
     private frameCounter: number = 0;
     private entryOverallOpeningState = OverallOpeningState.OpeningScreen;
@@ -691,12 +718,13 @@ export class OpeningModule extends BIOSModule<StableState> {
         }
     }
 
-    private drawCubes() {
+    private drawOpeningCubes() {
         const params: CubeParams = {
             cubeRotations: this.drawStableState.cubeRotations,
             cubeTranslations: this.drawStableState.cubeTranslations,
             cubeExtent: 1.8,
-            colorBias: CUBE_COLOR_BIAS,
+            colorBias: OPENING_CUBE_COLOR_BIAS,
+            refraction: 1.0,
         };
         this.biosScene.multipassCubeGeometry.draw(this.biosScene, this.frontfaceRefractInstList, this.backfaceRefractInstList, params);
     }
@@ -710,10 +738,80 @@ export class OpeningModule extends BIOSModule<StableState> {
     private drawWarningFlares() {
         this.flareGrowFactor = (((740.0 - (1160.0 - this.drawStableState.cameraPosition[2])) * 128.0) / 740.0) * 0.6;
         this.biosScene.warningVertexColorFlaresGeometry.draw(this.biosScene, this.mainInstList, this.flareGrowFactor, this.warningFlareFrame);
+        this.biosScene.warningTextureFlaresGeometry.draw(this.biosScene, this.mainInstList, this.flareGrowFactor);
         this.warningFlareFrame = (this.warningFlareFrame + 1) % 201;
     }
 
+    private warningFogPos: vec4[] = nArray(NUM_WARNING_FOGS, vec4.create);
+    private warningFogColor: vec4[] = nArray(NUM_WARNING_FOGS, vec4.create);
+    private initWarningFog() {
+        for (let i = 0; i < NUM_WARNING_FOGS; ++i) {
+            const random = Math.random();
+            this.warningFogColor[i][0] = (random * 0x40 + 0x40) >>> 0;
+            this.warningFogColor[i][1] = (random * 0x80) >>> 0;
+            this.warningFogColor[i][2] = (random * 0x80) >>> 0;
+            this.warningFogColor[i][3] = 0x80;
+            this.tickStableState.warningFogAlpha[i] = 0x80;
+
+            this.warningFogPos[i][0] = Math.random() * 48 - 24;
+            this.warningFogPos[i][1] = Math.random() * 48 - 24;
+            this.warningFogPos[i][2] = Math.random() * 805 + 477;
+            this.tickStableState.warningFogZ[i] = this.warningFogPos[i][2];
+            this.warningFogPos[i][3] = 1;
+        }
+    }
+
+    private tickWarningFog() {
+        const alphaScale = 672.0 <= this.tickStableState.cameraPosition[2]
+            ? 128
+            : Math.min(128, (((550.0 - (672.0 - this.tickStableState.cameraPosition[2])) * 128.0) / 550.0) * 4.0);
+        for (let i = 0; i < NUM_WARNING_FOGS; ++i) {
+            let deltaRotation = (i + 1) * 0.0001;
+            if ((this.frameCounter & 1) === 0)
+                deltaRotation = -deltaRotation;
+            this.tickStableState.warningFogRot[i] += deltaRotation;
+            this.tickStableState.warningFogRot[i] = normalizeAngle(this.tickStableState.warningFogRot[i]);
+
+            this.tickStableState.warningFogZ[i] = this.tickStableState.warningFogZ[i] - (i + 1) * 0.02 + 1.2;
+            const fogZFromStart = this.tickStableState.cameraPosition[2] + 805.0 - this.tickStableState.warningFogZ[i];
+            if (fogZFromStart < 0) {
+                this.tickStableState.warningFogAlpha[i] = 0;
+                continue;
+            }
+            let fogAlpha = fogZFromStart < 192 ? (fogZFromStart * 64.0) / 192.0 : 64.0;
+            const fogZFromEnd = (this.tickStableState.warningFogZ[i] - this.tickStableState.cameraPosition[2]) - 32.0;
+            if (fogZFromEnd < 0) {
+                this.tickStableState.warningFogZ[i] = this.tickStableState.cameraPosition[2] + 805.0;
+                this.tickStableState.warningFogAlpha[i] = 0;
+                continue;
+            }
+            if (fogZFromEnd < 192.0)
+                fogAlpha = (fogZFromEnd * 64.0) / 192.0;
+            this.tickStableState.warningFogAlpha[i] = (clamp(fogAlpha, 0, 64) * alphaScale) >>> 7;
+        }
+    }
+
+    private drawWarningFog() {
+        for (let i = 0; i < NUM_WARNING_FOGS; ++i) {
+            this.warningFogPos[i][2] = this.drawStableState.warningFogZ[i];
+            this.warningFogColor[i][3] = this.drawStableState.warningFogAlpha[i];
+        }
+        this.biosScene.warningFogGeometry.draw(this.biosScene, this.mainInstList, this.warningFogPos, this.drawStableState.warningFogRot, this.warningFogColor);
+    }
+
+    private drawWarningCubes() {
+        const params: CubeParams = {
+            cubeRotations: this.drawStableState.cubeRotations,
+            cubeTranslations: this.drawStableState.cubeTranslations,
+            cubeExtent: 1.2,
+            colorBias: WARNING_CUBE_COLOR_BIAS,
+            refraction: 0.8,
+        };
+        this.biosScene.multipassCubeGeometry.draw(this.biosScene, this.frontfaceRefractInstList, this.backfaceRefractInstList, params);
+    }
+
     private initWarningScreenStuff() {
+        this.initWarningFog();
         this.fadeWarningTextOut = false;
     }
 
@@ -741,15 +839,15 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.frameCounter = 0;
     }
 
-    private initLightsCubes() {
+    private initOpeningCubes() {
         for (let i = 0; i < NUM_CUBES; ++i) {
             const rotationRateOut = this.cubeRotations_d[i];
             const rotationOut = this.tickStableState.cubeRotations[i];
             const translationOut = this.tickStableState.cubeTranslations[i];
 
-            translationOut[0] = CUBE_BASE_TRANSLATIONS[i * 3] * 3.5;
-            translationOut[1] = CUBE_BASE_TRANSLATIONS[i * 3 + 1] * 3.5;
-            translationOut[2] = CUBE_BASE_TRANSLATIONS[i * 3 + 2] * -15.0 + 150.0;
+            translationOut[0] = OPENING_CUBE_BASE_TRANSLATIONS[i * 3] * 3.5;
+            translationOut[1] = OPENING_CUBE_BASE_TRANSLATIONS[i * 3 + 1] * 3.5;
+            translationOut[2] = OPENING_CUBE_BASE_TRANSLATIONS[i * 3 + 2] * -15.0 + 150.0;
 
             let fVar12 = (i + -2) * 0.8;
             if (fVar12 === 0.0) {
@@ -778,11 +876,44 @@ export class OpeningModule extends BIOSModule<StableState> {
         vec3.set(this.eyeDirection, 0, 0, 1);
         vec3.set(this.eyeUpDirection, 0, 1, 0);
 
-        this.initLightsCubes();
+        this.initOpeningCubes();
     }
 
+    private initWarningCubes() {
+        for (let i = 0; i < NUM_CUBES; ++i) {
+            const rotationRateOut = this.cubeRotations_d[i];
+            const rotationOut = this.tickStableState.cubeRotations[i];
+            const translationOut = this.tickStableState.cubeTranslations[i];
+
+            translationOut[0] = WARNING_CUBE_BASE_TRANSLATIONS[i * 3];
+            translationOut[1] = WARNING_CUBE_BASE_TRANSLATIONS[i * 3 + 1];
+            translationOut[2] = ((WARNING_CUBE_BASE_TRANSLATIONS[i * 3 + 2] - 2.5) * 128.0 + 800.0) - 12.0;
+
+            let fVar16 = (i + -2) * 0.8;
+            if (fVar16 === 0.0) {
+                fVar16 = 0.9;
+            }
+
+            const iVar6 = i * 2;
+            const fVar15 = fVar16 * (iVar6 % 9) * 0.25;
+
+            const iVar5 = iVar6;
+
+            rotationOut[0] = fVar15;
+            rotationOut[1] = (fVar16 * (iVar6 + (iVar5 >> 3) * -8)) / 5.0;
+            rotationOut[2] = (fVar16 * (iVar6 % 7)) / 6.0;
+
+            rotationRateOut[0] = 0.004 / fVar16;
+            rotationRateOut[1] = fVar16 * 0.003;
+            rotationRateOut[2] = fVar16 / 800.0 + 0.002;
+        }
+
+        this.flarePathPhase = ((Math.random() * 0xffffffff) >>> 0) % 0x929 + 0xd80;
+    }
+
+    private warningEndStartFrame: number = 0;
     private initWarningScene() {
-        vec3.set(this.tickStableState.cameraPosition, 0, 320, 0);
+        vec3.set(this.tickStableState.cameraPosition, 0, 0, 320);
         vec3.set(this.eyeDirection, 0, -0.03, 1);
         vec3.set(this.eyeUpDirection, 0, 1, 0);
 
@@ -797,6 +928,10 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.animationReadyForTransitionToNextScreen = false;
 
         normalLightMatrix(this.towerLightVectorMat, LIGHT_VECTOR_0, LIGHT_VECTOR_1, LIGHT_VECTOR_2);
+
+        this.initWarningCubes();
+
+        this.warningEndStartFrame = 0;
     }
 
     private tickAnimation() {
@@ -807,10 +942,11 @@ export class OpeningModule extends BIOSModule<StableState> {
             console.log(`State ${this.animationProcessingState} at position ${this.tickStableState.cameraPosition[2]} time ${this.frameCounter / 60}`);
         }
 
+        let wantsNextSceneState;
         switch (this.animationProcessingState) {
             case AnimationProcessingState.One:
                 this.cameraPosition_ddd[2] = 4e-07;
-                let wantsNextSceneState = this.biosScene.wantsNextSceneState;
+                wantsNextSceneState = this.biosScene.wantsNextSceneState;
                 if (this.biosScene.wantsNextSceneState)
                     this.biosScene.wantsNextSceneState = false;
                 if ((this.frameCounter > 2 * 60 && wantsNextSceneState) || this.frameCounter > 10 * 60) {
@@ -849,6 +985,19 @@ export class OpeningModule extends BIOSModule<StableState> {
                 vec3.zero(this.cameraPosition_dd);
                 vec3.zero(this.cameraPosition_ddd);
                 // TODO: Warning screen logic
+                if (this.warningEndStartFrame === 0) {
+                    wantsNextSceneState = this.biosScene.wantsNextSceneState;
+                    if (this.biosScene.wantsNextSceneState)
+                        this.biosScene.wantsNextSceneState = false;
+                    if (wantsNextSceneState) {
+                        this.warningEndStartFrame = this.frameCounter;
+                        if (this.biosScene.osdSnd)
+                            this.biosScene.osdSnd.stopSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDWARNS)), 0xf);
+                    }
+                } else {
+                    if (this.warningEndStartFrame + 128 < this.frameCounter)
+                        newOverallOpeningState = OverallOpeningState.Done;
+                }
                 break;
             case AnimationProcessingState.Seven:
                 newOverallOpeningState = OverallOpeningState.Done;
@@ -873,6 +1022,7 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.cameraPosition_dd[2] += this.cameraPosition_ddd[2];
 
         this.tickStableState.cameraRoll += (this.cameraRoll_d + this.cameraRoll_d + this.cameraRoll_dd) * 0.5;
+        this.tickStableState.cameraRoll = normalizeAngle(this.tickStableState.cameraRoll);
 
         vec3.add(this.tickStableState.cameraPosition,
             this.tickStableState.cameraPosition,
@@ -883,12 +1033,6 @@ export class OpeningModule extends BIOSModule<StableState> {
                         this.cameraPosition_d),
                     this.cameraPosition_dd),
                 halfVec));
-
-        if (this.tickStableState.cameraRoll > Math.PI) {
-            this.tickStableState.cameraRoll -= Math.PI * 2;
-        } else if (this.tickStableState.cameraRoll < -Math.PI) {
-            this.tickStableState.cameraRoll += Math.PI * 2;
-        }
 
         if (newOverallOpeningState !== this.overallOpeningState) {
             this.screenProcessingState = this.screenProcessingState += 1;
@@ -910,12 +1054,27 @@ export class OpeningModule extends BIOSModule<StableState> {
         }
     }
 
+    private drawOpeningFadeToBlack() {
+        if (this.biosScene.freeCam)
+            return;
+        let alpha = 0;
+        if (this.drawStableState.cameraPosition[2] > 72)
+            alpha = (this.drawStableState.cameraPosition[2] - 72.0) * 128.0 / 32;
+        if (this.drawStableState.cameraPosition[2] >= 320)
+            alpha = 128;
+        alpha /= 128;
+        alpha = clamp(alpha, 0, 1);
+        if (alpha !== 0)
+            this.biosScene.fullscreenColorGeometry.draw(this.biosScene, this.textInstList, [0, 0, 0, alpha]);
+    }
+
     private drawOpeningScreen() {
         if (this.screenProcessingState === ScreenProcessingState.NeedsUpdate) {
             this.drawOpeningTowers();
             this.drawOpeningFog();
             this.drawOpeningFlares();
-            this.drawCubes();
+            this.drawOpeningCubes();
+            this.drawOpeningFadeToBlack();
         }
     }
 
@@ -926,15 +1085,36 @@ export class OpeningModule extends BIOSModule<StableState> {
         }
 
         if (this.screenProcessingState === ScreenProcessingState.NeedsUpdate) {
-            // Ticks
+            this.tickWarningFog();
+            this.tickCubes();
         } else if (this.screenProcessingState === ScreenProcessingState.Done) {
             this.requestedOverallOpeningState = OverallOpeningState.Done;
             this.screenProcessingState = ScreenProcessingState.NeedsInit;
         }
     }
 
+    private drawWarningFadeToBlack() {
+        if (this.biosScene.freeCam)
+            return;
+        let alpha;
+        if (this.drawStableState.cameraPosition[2] < 800) {
+            alpha = 128 - ((128.0 - (672.0 - this.drawStableState.cameraPosition[2])) - 128.0);
+        } else {
+            alpha = (32.0 - (1160.0 - this.drawStableState.cameraPosition[2])) * 4.0;
+        }
+        if (this.warningEndStartFrame !== 0)
+            alpha = this.drawStableState.frameCounter - this.warningEndStartFrame;
+        alpha /= 128;
+        alpha = clamp(alpha, 0, 1);
+        if (alpha !== 0)
+            this.biosScene.fullscreenColorGeometry.draw(this.biosScene, this.textInstList, [0, 0, 0, alpha]);
+    }
+
     private drawWarningScreen() {
         this.drawWarningFlares();
+        this.drawWarningFog();
+        this.drawWarningCubes();
+        this.drawWarningFadeToBlack();
     }
 
     private tickSCEText() {
@@ -1096,7 +1276,11 @@ export class OpeningModule extends BIOSModule<StableState> {
     }
 
     public override onOsdSndReady() {
-        this.biosScene.osdSnd!.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDBOOTS)));
+        if (this.overallOpeningState === OverallOpeningState.OpeningScreen) {
+            this.biosScene.osdSnd!.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDBOOTS)));
+        } else if (this.overallOpeningState === OverallOpeningState.WarningScreen) {
+            this.biosScene.osdSnd!.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDWARNS)));
+        }
     }
 
     constructor(biosScene: IBIOSScene, openingState: OverallOpeningState, public toError: boolean = false) {

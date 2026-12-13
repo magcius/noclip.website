@@ -40,6 +40,8 @@ import FullscreenColorGeometry from "./Render/FullscreenColor";
 import ClockVignetteGeometry from "./Render/ClockVignette";
 import {PANEL_BG_COLOR} from "../ui";
 import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares";
+import WarningTextureFlaresGeometry from "./Render/WarningTextureFlares";
+import WarningFogGeometry from "./Render/WarningFog";
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,
@@ -69,6 +71,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     public openingFogGeometry: OpeningFogGeometry;
     public openingFlaresGeometry: OpeningFlaresGeometry;
     public warningVertexColorFlaresGeometry: WarningVertexColorFlaresGeometry;
+    public warningTextureFlaresGeometry: WarningTextureFlaresGeometry;
+    public warningFogGeometry: WarningFogGeometry;
     public linesGeometry: LinesGeometry;
     public multipassCubeGeometry: MultipassCubeGeometry;
     public clockBGGeometry: ClockBGGeometry;
@@ -105,6 +109,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.openingFogGeometry = new OpeningFogGeometry(cache, this.biosROM);
         this.openingFlaresGeometry = new OpeningFlaresGeometry(cache, this.biosROM);
         this.warningVertexColorFlaresGeometry = new WarningVertexColorFlaresGeometry(cache);
+        this.warningTextureFlaresGeometry = new WarningTextureFlaresGeometry(cache, this.biosROM);
+        this.warningFogGeometry = new WarningFogGeometry(cache, this.biosROM);
         this.linesGeometry = new LinesGeometry(cache);
         this.multipassCubeGeometry = new MultipassCubeGeometry(cache, this.biosROM);
         this.clockBGGeometry = new ClockBGGeometry(cache, this.biosROM);
@@ -162,11 +168,11 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         switch (this.scene) {
             case OsdSysScene.OpeningToClock:
             case OsdSysScene.OpeningToError:
+            case OsdSysScene.ErrorOnly:
                 this.freeCamOnly = false;
                 this.freeCam = false;
                 break;
             case OsdSysScene.OpeningOnly:
-            case OsdSysScene.ErrorOnly:
             case OsdSysScene.ClockOnly:
                 this.freeCamOnly = true;
                 // Start this false so the camera position is initialized to what the scene wants
@@ -398,6 +404,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.openingFogGeometry.destroy(device);
         this.openingFlaresGeometry.destroy(device);
         this.warningVertexColorFlaresGeometry.destroy(device);
+        this.warningTextureFlaresGeometry.destroy(device);
+        this.warningFogGeometry.destroy(device);
         this.linesGeometry.destroy(device);
         this.multipassCubeGeometry.destroy(device);
         this.clockBGGeometry.destroy(device);
@@ -440,7 +448,10 @@ export const sceneGroup: SceneGroup = {
             playPauseAudioContextWithScene: true,
         }),
         new OsdSysSceneDesc(OsdSysScene.OpeningOnly, "Opening Only"),
-        new OsdSysSceneDesc(OsdSysScene.ErrorOnly, "Error Only"),
+        new OsdSysSceneDesc(OsdSysScene.ErrorOnly, "Error Only", {
+            initiallyPausedIfNotUserActivated: false,
+            playPauseAudioContextWithScene: true,
+        }),
         new OsdSysSceneDesc(OsdSysScene.ClockOnly, "Clock Only", {
             initiallyPausedIfNotUserActivated: false,
             playPauseAudioContextWithScene: true,

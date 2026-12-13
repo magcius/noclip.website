@@ -152,6 +152,7 @@ export interface CubeParams {
     cubeTranslations: vec3[],
     cubeExtent: number,
     colorBias: vec3,
+    refraction: number,
 }
 
 export default class MultipassCubeGeometry {
@@ -275,7 +276,7 @@ export default class MultipassCubeGeometry {
     }
 
     private drawInternal(biosScene: IBIOSScene, frontface: boolean, instList: GfxRenderInstList, magnification: number,
-                         refraction: number, blpScroll: number, refOffset: number, sceneFix: number,
+                         blpScroll: number, refOffset: number, sceneFix: number,
                          refFix: number, params: CubeParams) {
         assert(params.cubeRotations.length === NUM_CUBES);
         assert(params.cubeTranslations.length === NUM_CUBES);
@@ -322,7 +323,7 @@ export default class MultipassCubeGeometry {
             clamp(128 + params.colorBias[1], 0, 127),
             clamp(128 + params.colorBias[2], 0, 127));
 
-        offs += fillVec4(cubeParams, offs, magnification, refraction, blpScroll, refOffset);
+        offs += fillVec4(cubeParams, offs, magnification, params.refraction, blpScroll, refOffset);
 
         offs += fillVec4(cubeParams, offs, sceneFix, refFix);
 
@@ -336,7 +337,7 @@ export default class MultipassCubeGeometry {
     }
 
     public draw(biosScene: IBIOSScene, frontfaceInstList: GfxRenderInstList, backfaceInstList: GfxRenderInstList, params: CubeParams){
-        this.drawInternal(biosScene, false, frontfaceInstList, 0.0, 1.0, 0.00375, -0.25, 122, 42, params);
-        this.drawInternal(biosScene, true, backfaceInstList, -0.084, 1.0, 0.0075, 0.5, 240, 64, params);
+        this.drawInternal(biosScene, false, frontfaceInstList, 0.0, 0.00375, -0.25, 122, 42, params);
+        this.drawInternal(biosScene, true, backfaceInstList, -0.084, 0.0075, 0.5, 240, 64, params);
     }
 }
