@@ -109,7 +109,6 @@ export interface LuxBone {
     name: string;
     transform: mat4; // relative transform
     inverseTransform: mat4; // inverse absolute transform
-    decomposedTransform: { scale: vec3, rotation: vec3, translation: vec3 }; // relative, needed to apply animation values to
 }
 
 export interface LuxMaterial {
@@ -623,18 +622,17 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
         for (let i = 0; i < this.bones.length; i++) {
             const boneFrames: mat4[] = Array.from({ length: this.animation!.frameCount }, () => mat4.create());
             const channel = this.animation!.channels[i];
-            const { scale, rotation, translation } = this.bones[i].decomposedTransform;
             for (let j = 0; j < this.animation!.frameCount; j++) {
                 computeModelMatrixSRT(boneFrames[j],
-                    getChannelValue(channel.scaleX, j, scale[0]),
-                    getChannelValue(channel.scaleY, j, scale[1]),
-                    getChannelValue(channel.scaleZ, j, scale[2]),
-                    getChannelValue(channel.rotationX, j, rotation[0]),
-                    getChannelValue(channel.rotationY, j, rotation[1]),
-                    getChannelValue(channel.rotationZ, j, rotation[2]),
-                    getChannelValue(channel.translationX, j, translation[0]),
-                    getChannelValue(channel.translationY, j, translation[1]),
-                    getChannelValue(channel.translationZ, j, translation[2])
+                    getChannelValue(channel.scaleX, j, 1),
+                    getChannelValue(channel.scaleY, j, 1),
+                    getChannelValue(channel.scaleZ, j, 1),
+                    getChannelValue(channel.rotationX, j, 0),
+                    getChannelValue(channel.rotationY, j, 0),
+                    getChannelValue(channel.rotationZ, j, 0),
+                    getChannelValue(channel.translationX, j, 0),
+                    getChannelValue(channel.translationY, j, 0),
+                    getChannelValue(channel.translationZ, j, 0)
                 );
                 if (this.bones[i].parentIndex < 0xFFFF) {
                     mat4.mul(boneFrames[j], this.boneMatrices[this.bones[i].parentIndex][j], boneFrames[j]);

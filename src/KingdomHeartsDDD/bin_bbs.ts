@@ -435,8 +435,7 @@ export class BBSParser extends DreamDropParser {
                     m2[8], m2[9], m2[10], m2[11],
                     m2[12], m2[13], m2[14], m2[15]
                 );
-                const decomposedTransform = this.decomposeBoneTransform(transform);
-                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform, decomposedTransform };
+                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform };
             }
             skeleton = { skinnedBoneCount, skinWeightCount, bones };
         }

@@ -306,9 +306,8 @@ Redo the pipeline of OLO object model names to actual model files (since their l
     Probably best to make a map of all the chara arc files, then use that to pull models from olo names.
     Also need to filter some olo objects that don't have PMOs at all, and only collision data
     Handle models that have PMOs and PAMs in seperate arcs (for whatever reason...) like m24ex00
-Figure out why the shop moogle has its balloon upside down and aurora's crown is sideways (???)
-    b01ls00 is also very messed up, has extra geometry not attached to skeleton
-    g27dc00 has stray geometry as well
+b01ls00 is also very messed up, has extra geometry not attached to skeleton
+g27dc00 has stray geometry as well
 Filter out objects that are meant for collision but still have visible geometry, usually the invisible walls in boss rooms
 Have better functions for parsing arc files instead of "parseXFromARC" convention
     Might be better to pass in a type to a generic function, or something like that

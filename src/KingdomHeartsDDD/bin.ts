@@ -1,6 +1,5 @@
-import { mat4, ReadonlyMat4, vec3 } from "gl-matrix";
+import { mat4, vec3 } from "gl-matrix";
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { calcEulerAngleRotationFromSRTMatrix } from "../MathHelpers";
 import { LuxBone, LuxBoneChannel, LuxDataSet, LuxKeyframe, LuxMaterial, LuxModel, LuxModelInfo, LuxOLO, LuxOLOInstance, LuxPAM, LuxPMP, LuxPVD, LuxShape, LuxSkeletalAnimation, LuxTextureAnimation, LuxTXA, LuxTXAFrame } from "./lux";
 import { DreamDropCTRTFormat } from "./texture";
 
@@ -417,8 +416,7 @@ export class DreamDropParser {
                     m2[8], m2[9], m2[10], m2[11],
                     m2[12], m2[13], m2[14], m2[15]
                 );
-                const decomposedTransform = this.decomposeBoneTransform(transform);
-                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform, decomposedTransform };
+                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform };
             }
             skeleton = { skinnedBoneCount, skinWeightCount, bones };
         }
@@ -725,16 +723,6 @@ export class DreamDropParser {
             olos[i] = this.getString(4);
         }
         return { name, olos };
-    }
-
-    protected decomposeBoneTransform(transform: ReadonlyMat4): { scale: vec3, rotation: vec3, translation: vec3 } {
-        const scale = vec3.create();
-        const rotation = vec3.create();
-        const translation = vec3.create();
-        mat4.getScaling(scale, transform);
-        calcEulerAngleRotationFromSRTMatrix(rotation, transform);
-        mat4.getTranslation(translation, transform);
-        return { scale, rotation, translation };
     }
 
     protected getString(length?: number): string {

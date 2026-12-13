@@ -240,10 +240,6 @@ Leaf textures on destiny island have bilinear bleed, however this is present in 
 Shadows in the third district are the wrong color, they are supposed to be black, not silver (they're correct everywhere else though???)
 Spellican's broomstick is stretched
 Both rhino variants have the spike ball visible (it doesn't hide when animated, as if the bone weights were to be set to 0)
-Hunchback boss has its chains missing when animated
-Tron turrets have their left arm backwards when animated
-Shop moogle's balloon is upside down (happens in BBS too, which uses almost the exact same model)
-Some of the post office pistons are rotated backwards
 Some instances of z-fighting, see note below
 Some instances of incorrect depth sorting for transparent objects, see note below
 Some TXA speeds and frame construction is wrong, see note below
