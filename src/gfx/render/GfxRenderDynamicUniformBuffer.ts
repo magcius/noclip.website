@@ -21,7 +21,7 @@ export class GfxRenderDynamicUniformBuffer {
     }
 
     private findPageIndex(byteOffset: number): number {
-        return (byteOffset / this.uniformBufferMaxPageByteSize * 4) | 0;
+        return (byteOffset / this.uniformBufferMaxPageByteSize) | 0;
     }
 
     public allocateChunk(wordCount: number): number {
