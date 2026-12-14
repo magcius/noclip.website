@@ -383,6 +383,12 @@ export const DREAMDROP_PAM: Map<string, { name: string, index: number }> = new M
     ["g_tw210", { name: "g_tw21_001", index: 0 }], // pistons
     ["g_fa200", { name: "g_fa20_001", index: 0 }], // snowflake platform
     ["g_eh140", { name: "g_eh14_001", index: 0 }], // castle ring
+    ["g_wm030", { name: "g_wm03_001", index: 0 }], // world map three musketeers
+    ["g_wm040", { name: "g_wm04_001", index: 0 }], // world map fantasia
+    ["g_wm050", { name: "g_wm05_001", index: 0 }], // world map pinocchio
+    ["g_wm060", { name: "g_wm06_001", index: 0 }], // world map hunchback
+    ["g_wm070", { name: "g_wm07_001", index: 0 }], // world map tron
+    ["g_wm080", { name: "g_wm08_001", index: 0 }], // world map twtnw
 ]);
 
 /**
@@ -390,7 +396,7 @@ export const DREAMDROP_PAM: Map<string, { name: string, index: number }> = new M
  */
 export const DREAMDROP_TXA = [
     "g_fa100", "g_tw390", "g_tw520", "g_tm730", "g_fa280", "g_fa300", "g_fa270", "g_fa290", "g_fa450", "g_fa350", "g_fa160", "d_eh110", "d_eh120",
-    "d_eh130", "d_pi120", "d_tl010", "d_tl020", "d_tl030", "g_pi610", "g_pi280", "g_pi270"
+    "d_eh130", "d_pi120", "d_tl010", "d_tl020", "d_tl030", "g_pi610", "g_pi280", "g_pi270", "g_wm010"
 ];
 
 export const BBS_VALID_PRESET_ARC = [

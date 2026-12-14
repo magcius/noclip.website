@@ -6,7 +6,7 @@ import { DreamDropParser, DreamDropPMO, DreamDropPMP } from "./bin";
 import { DreamDropCTRTexture, DreamDropCTRTFormat, decodeDreamDropCTRT } from "./texture";
 import { Texture as ViewerTexture } from "../viewer.js";
 import { DreamDropRoomRenderer } from "./render";
-import { getDreamDropRoomConfig, DreamDropRoomConfig, DREAMDROP_INVALID_SETDATA, DREAMDROP_VALID_DROP_OLO, DREAMDROP_VALID_OLO, DREAMDROP_NO_CULL_ROOMS, DREAMDROP_VALID_PVD } from "./config/room";
+import { getDreamDropRoomConfig, DreamDropRoomConfig, DREAMDROP_RUNTIME_SETS, DREAMDROP_INVALID_SETDATA, DREAMDROP_VALID_DROP_OLO, DREAMDROP_VALID_OLO, DREAMDROP_NO_CULL_ROOMS, DREAMDROP_VALID_PVD } from "./config/room";
 import { COOL_BLUE_COLOR, EYE_ICON, MultiSelect, Panel } from "../ui";
 import { DREAMDROP_PAM, DREAMDROP_TXA, DREAMDROP_VALID_BOSS, DREAMDROP_VALID_D_OBJ, DREAMDROP_VALID_E_OBJ, DREAMDROP_VALID_ENEMY, DREAMDROP_VALID_F_OBJ, DREAMDROP_VALID_GIM, DREAMDROP_VALID_HIGH, DREAMDROP_VALID_NPC, DREAMDROP_VALID_PC, DREAMDROP_VALID_WEP } from "./config/data";
 import { LuxObjectSet, LuxOLOInstance, LuxPVD, LuxRenderer, LuxRoomObjects, LuxSkeletalAnimation, LuxTXA } from "./lux";
@@ -188,6 +188,10 @@ class Room implements SceneDesc {
             }
         }
 
+        if (DREAMDROP_RUNTIME_SETS.has(this.id)) {
+            sets.push(...DREAMDROP_RUNTIME_SETS.get(this.id)!);
+        }
+
         const models: Map<string, DreamDropPMO> = new Map();
         const animations: Map<string, LuxSkeletalAnimation> = new Map();
         const validModels = [...DREAMDROP_VALID_BOSS, ...DREAMDROP_VALID_D_OBJ, ...DREAMDROP_VALID_E_OBJ, ...DREAMDROP_VALID_ENEMY, ...DREAMDROP_VALID_F_OBJ,
@@ -271,10 +275,6 @@ Figure out a better solution for back-face culling based on a shape's attribute
     see nd15_206_19 and nd15_207_19 for an example. The scale obviously is for the mirroring, but there's not any other discernable differences between them. It's
     also not possible, as far as the shape attributes are concerned, that these models/shape don't have culling at all, since other shapes which use culling
     in the game also have shape attribute values of both 0 and 1
-Figure out how world map objects are loaded
-    The models exist in chara/gim/g_wm*. I can't find any OLO files that reference them.
-    Within _grpdef/wm01.rgr, the model names and some MCV files are referenced. It's possible that
-    the world map is technically handled as a cutscene, therefore the loading of models is entirely different and less understood
 Investigate di60 some more to see if the text of the credits can be loaded (in English)
 Add more descriptors to duplicate room names, such as "(Boss)" or "(Cutscene)", mostly in tron, pinocchio and twtnw
 Figure out how to handle models with different parts in separate files

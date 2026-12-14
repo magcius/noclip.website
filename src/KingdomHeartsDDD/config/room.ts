@@ -1,3 +1,6 @@
+import { vec3 } from "gl-matrix";
+import { LuxObjectSet } from "../lux";
+
 export interface DreamDropRoomConfig {
     externalCTT?: string[];
     defaultSets?: number[];
@@ -86,6 +89,26 @@ export const DREAMDROP_INVALID_SETDATA = [
     "de01", "de02", "de03", "de10", "fa04", "fa08", "fa12", "fa17", "fa18", "nd20", "pi15", "rg04", "rg06", "rg07", "tl03", "tp01",
     "tp02", "tp03", "tp04", "tp05", "tp06", "tp07", "tp08", "tp09", "tp10", "tp11", "rg08", "wm01", "yt03", "yt07"
 ];
+
+/**
+ * Object sets for rooms where objects are not placed by any OLO file
+ *
+ * wm01: Model names and positions taken from _grpdef/wm01.rgr and map/pas_*.mcv
+ */
+export const DREAMDROP_RUNTIME_SETS = new Map<string, LuxObjectSet[]>([
+    ["wm01", [{
+        name: "Worlds", instances: [
+            { name: "g_wm010", position: vec3.fromValues(0, 0, 30), rotation: vec3.create() }, // traverse town
+            { name: "g_wm060", position: vec3.fromValues(0, -0.695, 14.939), rotation: vec3.create() }, // hunchback
+            { name: "g_wm050", position: vec3.fromValues(-4, 0.347, 9.03), rotation: vec3.create() }, // pinocchio
+            { name: "g_wm070", position: vec3.fromValues(4, 0.347, 9.03), rotation: vec3.create() }, // tron
+            { name: "g_wm030", position: vec3.fromValues(-2, -0.602, -7.589), rotation: vec3.create() }, // three musketeers
+            { name: "g_wm040", position: vec3.fromValues(2, 0.602, -14.411), rotation: vec3.create() }, // fantasia
+            { name: "g_wm080", position: vec3.fromValues(0, 0, -30), rotation: vec3.create() }, // twtnw
+            // { name: "g_wm020", position: vec3.fromValues(0, 0, 0), rotation: vec3.create() } // mysterious tower (unused?)
+        ]
+    }]]
+]);
 
 /**
  * List of existent OLO file names by room ID. Some OLOs referenced in data sets were not included in the final release
