@@ -25,7 +25,7 @@ export class GfxRenderDynamicUniformBuffer {
     }
 
     public allocateChunk(wordCount: number): number {
-        wordCount = alignNonPowerOfTwo(wordCount, this.uniformBufferByteAlignment);
+        wordCount = alignNonPowerOfTwo(wordCount, this.uniformBufferByteAlignment >>> 2);
 
         const byteSize = wordCount * 4;
         assert(byteSize <= this.uniformBufferMaxPageByteSize);
