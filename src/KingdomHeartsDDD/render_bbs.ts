@@ -2,22 +2,14 @@ import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
 import { GfxBufferFrequencyHint, GfxBufferUsage, GfxFormat, GfxSampler, GfxVertexBufferFrequency } from "../gfx/platform/GfxPlatform";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxRoomRenderer, LuxShape, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture, LuxTextureAnimation, LuxTXA } from "./lux";
-import { BBSModel, BBSPMP, BBSShape } from "./bin_bbs";
+import { BBSModel, BBSShape } from "./bin_bbs";
 import { BBSShader } from "./shader";
 import { AABB } from "../Geometry";
 
 export class BBSRoomRenderer extends LuxRoomRenderer {
-    protected override setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void {
-        const bbsPMP = pmp as BBSPMP;
+    protected setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void {
         const model = info.pmo as BBSModel;
-        const materials: LuxMaterialInstance[] = [];
-        for (let textureName of model.textureNames) {
-            const i = bbsPMP.tims.findIndex(t => t.name === textureName);
-            if (i >= 0) {
-                const tim = bbsPMP.tims[i];
-                materials.push(new LuxMaterialInstance({ textureName: tim.name, scrollX: tim.scrollX, scrollY: tim.scrollY, textureOffset: 0 }, [textures[i]], gfxSampler));
-            }
-        }
+        const materials = this.createMaterials(model, textures, gfxSampler);
         this.parts[i] = new ModelRenderer(cache, model.name, model, materials, [], undefined);
         const shiftMatrix = computeLuxShiftMatrix(info.scale, info.rotation, info.position);
         const bbox = this.parts[i].bbox.clone();
@@ -25,22 +17,14 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
         this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox }];
     }
 
-    protected override setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void {
+    protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void {
         const index = this.objects.findIndex(r => r.name === instance.name);
         const modelInstance = { shiftMatrix: computeLuxShiftMatrix([1, 1, 1], instance.rotation, instance.position), setId, bbox: new AABB() };
         if (index > -1) {
             modelInstance.bbox.transform(this.objects[index].bbox, modelInstance.shiftMatrix);
             this.objects[index].instances.push(modelInstance);
         } else {
-            const bbsModel = model as BBSModel;
-            const materials: LuxMaterialInstance[] = Array(bbsModel.tims.length);
-            for (let i = 0; i < bbsModel.tims.length; i++) {
-                const tim = bbsModel.tims[i];
-                const globalIndex = textures.findIndex(t => t.name === tim.name);
-                if (globalIndex >= 0) {
-                    materials[i] = new LuxMaterialInstance({ textureName: tim.name, scrollX: tim.scrollX, scrollY: tim.scrollY, textureOffset: 0 }, [textures[globalIndex]], gfxSampler);
-                }
-            }
+            const materials = this.createMaterials(model, textures, gfxSampler);
             const renderer = new ModelRenderer(cache, instance.name, model, materials, [], animation);
             if (instance.name.toLowerCase().startsWith("p") && instance.name.substring(3, 5).toLowerCase() === "ex") {
                 // hide player spawn locations by default to sync with ui panel
@@ -54,7 +38,7 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
 }
 
 class ModelRenderer extends LuxModelRenderer {
-    protected override getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[], txa?: LuxTextureAnimation): LuxShapeRenderer {
+    protected getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[], txa?: LuxTextureAnimation): LuxShapeRenderer {
         return new ShapeRenderer(cache, shape as BBSShape, model.scale, materials[shape.textureIndex], this.isSkybox, this.isBackground, this.animation ? model.skeleton!.bones.length : 0);
     }
 }
@@ -64,7 +48,11 @@ class ShapeRenderer extends LuxShapeRenderer {
         super(cache, shape, scale, material, undefined, isSkybox, isBackground, boneCount);
     }
 
-    protected override setVertexBuffers(cache: GfxRenderCache, shape: LuxShape, scale: number): void {
+    protected setMegaStateFlags(shape: LuxShape): void {
+        
+    }
+
+    protected setVertexBuffers(cache: GfxRenderCache, shape: LuxShape, scale: number): void {
         const inVertexAttributeDescriptors = [
             { location: BBSShader.a_Position, bufferIndex: BBSShader.a_Position, format: GfxFormat.F32_RGB, bufferByteOffset: 0 },
             { location: BBSShader.a_Color, bufferIndex: BBSShader.a_Color, format: GfxFormat.F32_RGBA, bufferByteOffset: 0 },
@@ -199,7 +187,7 @@ class ShapeRenderer extends LuxShapeRenderer {
         });
     }
 
-    protected override setShader(cache: GfxRenderCache, boneCount: number, weightCount: number, doRigidSkinning: boolean): void {
+    protected setShader(cache: GfxRenderCache, boneCount: number, weightCount: number, doRigidSkinning: boolean): void {
         this.gfxProgram = cache.createProgram(new BBSShader(this.vertexBufferDescriptors.length, boneCount, this.isSkybox || this.isBackground, weightCount, doRigidSkinning));
     }
 }
