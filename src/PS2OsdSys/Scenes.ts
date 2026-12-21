@@ -8,14 +8,13 @@ import {fillMatrix4x4} from "../gfx/helpers/UniformBufferHelpers";
 import {GfxDevice, GfxMipFilterMode, GfxSampler, GfxTexFilterMode, GfxWrapMode} from "../gfx/platform/GfxPlatform";
 import {GfxrAttachmentSlot} from "../gfx/render/GfxRenderGraph";
 import {GfxRenderHelper} from "../gfx/render/GfxRenderHelper";
-import {GfxRenderInst, GfxRenderInstList} from "../gfx/render/GfxRenderInstManager";
+import {GfxRenderInst} from "../gfx/render/GfxRenderInstManager";
 import {SceneAudioDesc, SceneContext, SceneDesc, SceneGroup} from "../SceneBase";
 import {SceneAudioContext, SceneGfx, ViewerRenderInput} from "../viewer";
 import * as UI from "../ui";
 import {FakeTextureHolder} from "../TextureHolder";
 import {BIOSROM} from "./BIOSROM";
 import OsdSnd, {HD, SequenceState} from "./OsdSnd/OsdSnd";
-import {assertExists} from "../util";
 import {ResourceID} from "./ResourceIDs";
 import IBIOSScene from "./IBIOSScene";
 import OpeningFogGeometry from "./Render/OpeningFog";
@@ -35,13 +34,13 @@ import {ClockModule} from "./Clock";
 import ClockCrystalGeometry from "./Render/ClockCrystal";
 import FullscreenBlitGeometry from "./Render/FullscreenBlit";
 import ClockOrbSpriteGeometry from "./Render/ClockOrbSprite";
-import {Mat4Identity, setMatrixTranslation} from "../MathHelpers";
 import FullscreenColorGeometry from "./Render/FullscreenColor";
 import ClockVignetteGeometry from "./Render/ClockVignette";
 import {PANEL_BG_COLOR} from "../ui";
 import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares";
 import WarningTextureFlaresGeometry from "./Render/WarningTextureFlares";
 import WarningFogGeometry from "./Render/WarningFog";
+import {BinConsts} from "./BinConsts";
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,
@@ -66,6 +65,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
     public linearSampler: GfxSampler;
     public clampSampler: GfxSampler;
+
+    public binConsts: BinConsts;
 
     public towersGeometry: TowersGeometry;
     public openingFogGeometry: OpeningFogGeometry;
@@ -96,6 +97,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
     constructor(private sceneContext: SceneContext, private biosROM: BIOSROM, private scene: OsdSysScene) {
         this.inputManager = sceneContext.inputManager;
+        this.binConsts = this.biosROM.binConsts;
 
         biosROM.textures.forEach((texture) => {
             this.textureHolder.viewerTextures.push(texture);
@@ -184,6 +186,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     }
 
     private initChangedActiveModule() {
+        this.setWantsFreeCam(false);
         if (this.osdSnd)
             this.activeModule.onOsdSndReady();
         this.sceneContext.viewerInput.camera.fovY = this.activeModule.defaultFovY;
@@ -193,6 +196,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     }
 
     public receiveAudioContext(audioContext: SceneAudioContext): void {
+        if (this.biosROM.sequences.size === 0)
+            return;
         this.osdSnd = new OsdSnd(audioContext);
         const uniqueHDs = new Set<HD>();
         this.biosROM.sequences.forEach((pair, id) => {
@@ -254,8 +259,8 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
     private setWantsFreeCam(v: boolean) {
         this.wantsFreeCam = v;
-        this.wantsFreeCamWidget.setChecked(v);
-        this.onstatechanged();
+        if (this.wantsFreeCamWidget)
+            this.wantsFreeCamWidget.setChecked(v);
     }
 
     private setWantsShowClockCrystals(v: boolean) {
@@ -266,7 +271,6 @@ class BIOSScene implements SceneGfx, IBIOSScene {
 
     public serializeSaveState(dst: ArrayBuffer, offs: number): number {
         const view = new DataView(dst);
-        view.setUint8(offs++, this.wantsFreeCam ? 1 : 0);
         view.setUint8(offs++, this.wantsShowClockCrystals ? 1 : 0);
         return offs;
     }
@@ -275,10 +279,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         const view = src.createDataView();
         let offs = 0;
         if (offs < view.byteLength)
-            this.wantsFreeCam = !!view.getUint8(offs++);
-        if (offs < view.byteLength)
             this.wantsShowClockCrystals = !!view.getUint8(offs++);
-        this.wantsFreeCamWidget.setChecked(this.wantsFreeCam);
         this.wantsShowClockCrystalsWidget.setChecked(this.wantsShowClockCrystals);
     }
 
@@ -364,7 +365,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         renderSettingsPanel.customHeaderBackgroundColor = UI.COOL_BLUE_COLOR;
         renderSettingsPanel.setTitle(UI.RENDER_HACKS_ICON, "Render Settings");
 
-        this.wantsFreeCamWidget = new UI.Checkbox("Use Free Cam (F)", true);
+        this.wantsFreeCamWidget = new UI.Checkbox("Use Free Cam (F)", false);
         this.wantsFreeCamWidget.onchanged = () => {
             this.setWantsFreeCam(this.wantsFreeCamWidget.checked);
         };
@@ -372,7 +373,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
             this.wantsFreeCamWidget.elem.style.display = "none";
         renderSettingsPanel.contents.appendChild(this.wantsFreeCamWidget.elem);
 
-        this.wantsShowClockCrystalsWidget = new UI.Checkbox("Show Clock Crystals (V)", true);
+        this.wantsShowClockCrystalsWidget = new UI.Checkbox("Show Clock Crystals (V)", false);
         this.wantsShowClockCrystalsWidget.onchanged = () => {
             this.setWantsShowClockCrystals(this.wantsShowClockCrystalsWidget.checked);
         };
@@ -430,7 +431,7 @@ class OsdSysSceneDesc implements SceneDesc {
     }
 
     public async createScene(device: GfxDevice, sceneContext: SceneContext): Promise<SceneGfx> {
-        const biosBuffer = await sceneContext.dataFetcher.fetchData("PS2OsdSys/SCPH-70004_BIOS_V12_PAL_200.BIN");
+        const biosBuffer = await sceneContext.dataFetcher.fetchData("PS2OsdSys/bios.bin");
         return new BIOSScene(sceneContext, new BIOSROM(biosBuffer, sceneContext.device), this.scene);
     }
 }

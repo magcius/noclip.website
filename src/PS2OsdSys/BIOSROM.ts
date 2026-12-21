@@ -13,6 +13,7 @@ import {
 import {GfxDevice} from "../gfx/platform/GfxPlatform";
 import {ResourceID} from "./ResourceIDs";
 import {downloadBufferSlice} from "../DownloadUtils";
+import {BinConsts, loadBinConsts} from "./BinConsts";
 
 const RESET = new Uint8Array([0x52, 0x45, 0x53, 0x45, 0x54, 0, 0, 0, 0, 0]);
 
@@ -31,7 +32,7 @@ function findInBuffer(needle: Uint8Array, haystack: Uint8Array): number {
     return -1;
 }
 
-function decompress(data: ArrayBufferSlice): ArrayBufferSlice {
+export function ps2BiosDecompress(data: ArrayBufferSlice): ArrayBufferSlice {
     const length = data.createTypedArray(Uint32Array, 0, 1)[0];
     const src = data.createTypedArray(Uint8Array);
     const dst = new Uint8Array(length);
@@ -84,7 +85,7 @@ function decompress(data: ArrayBufferSlice): ArrayBufferSlice {
     return ArrayBufferSlice.fromView(dst);
 }
 
-class ROMDir {
+export class ROMDir {
     constructor(public name: string, public extInfoSize: number, public fileSize: number, public fileOffset: number) {
     }
 
@@ -102,9 +103,16 @@ class ROMDir {
     public get(imageData: ArrayBufferSlice): ArrayBufferSlice {
         return imageData.slice(this.fileOffset, this.fileOffset + this.fileSize);
     }
+
+    public writeInto(buffer: Uint8Array, offset: number) {
+        buffer.set(new TextEncoder().encode(this.name), offset);
+        const view = new DataView(buffer.buffer);
+        view.setUint16(offset + 10, this.extInfoSize, true);
+        view.setUint32(offset + 12, this.fileSize, true);
+    }
 }
 
-class ROMImage {
+export class ROMImage {
     constructor(public buffer: ArrayBufferSlice, public romdirMap: Map<string, ROMDir>) {
     }
 
@@ -127,6 +135,10 @@ class ROMImage {
     public get(name: string): ArrayBufferSlice {
         return assertExists(this.romdirMap.get(name)).get(this.buffer);
     }
+
+    public has(name: string): boolean {
+        return this.romdirMap.has(name);
+    }
 }
 
 export interface SequencePair {
@@ -137,23 +149,36 @@ export interface SequencePair {
 export class BIOSROM {
     public sequences: Map<ResourceID, SequencePair> = new Map<ResourceID, SequencePair>();
     public textures: Map<ResourceID, Texture> = new Map<ResourceID, Texture>();
+    public binConsts: BinConsts;
+    public romver: string;
 
     constructor(biosBuffer: ArrayBufferSlice, device: GfxDevice) {
         const mainImage = ROMImage.parse(biosBuffer);
 
+        // Load ROMVER as string.
+        const romverBin = mainImage.get("ROMVER");
+        const romverStrEnd = romverBin.createTypedArray(Uint8Array).indexOf(0);
+        this.romver = new TextDecoder("utf-8").decode(romverBin.createTypedArray(Uint8Array, 0, romverStrEnd)).trim();
+
+        // Load BinConsts.
+        const osdsysBin = mainImage.get("OSDSYS");
+        this.binConsts = loadBinConsts(this.romver, osdsysBin);
+
         // Load SNDIMAGE span of resources.
-        const sndImage = ROMImage.parse(mainImage.get(ResourceID[ResourceID.SNDIMAGE]));
-        // SNDOSDDH and SNDOSDDB appear to be unused, so just use SNDBOOTH and SNDBOOTB for everything.
-        const sndBootB = decompress(sndImage.get(ResourceID[ResourceID.SNDBOOTB]));
-        const sndBootH = parseHD(decompress(sndImage.get(ResourceID[ResourceID.SNDBOOTH])), sndBootB.createTypedArray(Uint8Array));
-        for (let i = ResourceID.SNDIMAGE + 1; i < ResourceID.TEXIMAGE; ++i) {
-            const id: ResourceID = i;
-            const name = ResourceID[id];
-            if (name.endsWith("S")) {
-                this.sequences.set(id, {
-                    hd: sndBootH,
-                    sq: parseSQ(decompress(sndImage.get(name)))
-                });
+        if (mainImage.has(ResourceID[ResourceID.SNDIMAGE])) {
+            const sndImage = ROMImage.parse(mainImage.get(ResourceID[ResourceID.SNDIMAGE]));
+            // SNDOSDDH and SNDOSDDB appear to be unused, so just use SNDBOOTH and SNDBOOTB for everything.
+            const sndBootB = ps2BiosDecompress(sndImage.get(ResourceID[ResourceID.SNDBOOTB]));
+            const sndBootH = parseHD(ps2BiosDecompress(sndImage.get(ResourceID[ResourceID.SNDBOOTH])), sndBootB.createTypedArray(Uint8Array));
+            for (let i = ResourceID.SNDIMAGE + 1; i < ResourceID.TEXIMAGE; ++i) {
+                const id: ResourceID = i;
+                const name = ResourceID[id];
+                if (name.endsWith("S")) {
+                    this.sequences.set(id, {
+                        hd: sndBootH,
+                        sq: parseSQ(ps2BiosDecompress(sndImage.get(name)))
+                    });
+                }
             }
         }
 
@@ -163,7 +188,7 @@ export class BIOSROM {
         const texImage = ROMImage.parse(mainImage.get(ResourceID[ResourceID.TEXIMAGE]));
         for (let i = ResourceID.TEXIMAGE + 1; i < ResourceID.ICOIMAGE; ++i) {
             const id: ResourceID = i;
-            this.textures.set(id, loadTexture(id, decompress(texImage.get(ResourceID[id])), device, loadContext));
+            this.textures.set(id, loadTexture(id, ps2BiosDecompress(texImage.get(ResourceID[id])), device, loadContext));
         }
 
         // Combine TEXOFOG4,2,1 into channel-packed texture.

@@ -18,12 +18,15 @@ import ClockVignetteGeometry from "./Render/ClockVignette";
 import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares";
 import WarningTextureFlaresGeometry from "./Render/WarningTextureFlares";
 import WarningFogGeometry from "./Render/WarningFog";
+import {BinConsts} from "./BinConsts";
 
 export default interface IBIOSScene {
     renderHelper: GfxRenderHelper;
     inputManager: InputManager;
     linearSampler: GfxSampler;
     clampSampler: GfxSampler;
+
+    binConsts: BinConsts;
 
     towersGeometry: TowersGeometry;
     openingFogGeometry: OpeningFogGeometry;

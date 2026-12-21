@@ -49,328 +49,14 @@ enum TextFadingState {
     Fading
 }
 
-const TOWER_GRID_BASE_TRANSLATIONS: number[] = [
-    -137428 / 10000, 117512 / 10000, -25366 / 10000,
-    -137428 / 10000, 104512 / 10000, -25366 / 10000,
-    -137428 / 10000, 91512 / 10000, -25366 / 10000,
-    -131428 / 10000, 78512 / 10000, -25366 / 10000,
-    -137428 / 10000, 65512 / 10000, -65517 / 10000,
-    -137428 / 10000, 52512 / 10000, -25366 / 10000,
-    -137428 / 10000, 39512 / 10000, -25366 / 10000,
-    -137428 / 10000, 26512 / 10000, -25366 / 10000,
-    -137428 / 10000, 13512 / 10000, -25366 / 10000,
-    -124428 / 10000, 117512 / 10000, -25366 / 10000,
-    -124428 / 10000, 104512 / 10000, -25366 / 10000,
-    -124428 / 10000, 91512 / 10000, -25366 / 10000,
-    -121428 / 10000, 78512 / 10000, -9330 / 10000,
-    -124428 / 10000, 65512 / 10000, -25366 / 10000,
-    -124428 / 10000, 52512 / 10000, -25366 / 10000,
-    -124428 / 10000, 39512 / 10000, -25366 / 10000,
-    -124428 / 10000, 26512 / 10000, -25366 / 10000,
-    -124428 / 10000, 13512 / 10000, -25366 / 10000,
-    -111428 / 10000, 117512 / 10000, -25366 / 10000,
-    -111428 / 10000, 104512 / 10000, -25366 / 10000,
-    -111428 / 10000, 91512 / 10000, -32422 / 10000,
-    -111428 / 10000, 78512 / 10000, -25366 / 10000,
-    -111428 / 10000, 65512 / 10000, -31781 / 10000,
-    -111428 / 10000, 52512 / 10000, -25366 / 10000,
-    -111428 / 10000, 39512 / 10000, -25366 / 10000,
-    -111428 / 10000, 26512 / 10000, -25366 / 10000,
-    -111428 / 10000, 13512 / 10000, -25366 / 10000,
-    -98428 / 10000, 117512 / 10000, -25366 / 10000,
-    -98428 / 10000, 104512 / 10000, -25366 / 10000,
-    -98428 / 10000, 91512 / 10000, -25366 / 10000,
-    -98428 / 10000, 78512 / 10000, -33705 / 10000,
-    -98428 / 10000, 65512 / 10000, -40119 / 10000,
-    -98428 / 10000, 52512 / 10000, -25366 / 10000,
-    -98428 / 10000, 39512 / 10000, -25366 / 10000,
-    -98428 / 10000, 26512 / 10000, -25366 / 10000,
-    -98428 / 10000, 13512 / 10000, -32422 / 10000,
-    -85428 / 10000, 117512 / 10000, -25366 / 10000,
-    -85428 / 10000, 104512 / 10000, -25366 / 10000,
-    -85428 / 10000, 91512 / 10000, -25366 / 10000,
-    -85428 / 10000, 78512 / 10000, -54054 / 10000,
-    -85428 / 10000, 65512 / 10000, -44491 / 10000,
-    -85428 / 10000, 52512 / 10000, -25366 / 10000,
-    -85428 / 10000, 39512 / 10000, -35629 / 10000,
-    -85428 / 10000, 26512 / 10000, -25366 / 10000,
-    -85428 / 10000, 13512 / 10000, -25366 / 10000,
-    -72428 / 10000, 117512 / 10000, -25366 / 10000,
-    -72428 / 10000, 104512 / 10000, -25366 / 10000,
-    -72428 / 10000, 91512 / 10000, -25366 / 10000,
-    -72428 / 10000, 78512 / 10000, -54097 / 10000,
-    -72428 / 10000, 65512 / 10000, -38195 / 10000,
-    -72428 / 10000, 52512 / 10000, -25366 / 10000,
-    -72428 / 10000, 39512 / 10000, -35629 / 10000,
-    -72428 / 10000, 26512 / 10000, -25366 / 10000,
-    -72428 / 10000, 13512 / 10000, -25366 / 10000,
-    -59428 / 10000, 117512 / 10000, -25366 / 10000,
-    -59428 / 10000, 104512 / 10000, -25366 / 10000,
-    -59428 / 10000, 91512 / 10000, -25366 / 10000,
-    -59428 / 10000, 78512 / 10000, -33705 / 10000,
-    -59428 / 10000, 65512 / 10000, -44491 / 10000,
-    -59428 / 10000, 52512 / 10000, -38195 / 10000,
-    -59428 / 10000, 39512 / 10000, -309 / 10000,
-    -59428 / 10000, 26512 / 10000, -25366 / 10000,
-    -59428 / 10000, 13512 / 10000, -25366 / 10000,
-    -46428 / 10000, 117512 / 10000, -25366 / 10000,
-    -46428 / 10000, 104512 / 10000, -25366 / 10000,
-    -46428 / 10000, 91512 / 10000, -25366 / 10000,
-    -46428 / 10000, 78512 / 10000, -25366 / 10000,
-    -46428 / 10000, 65512 / 10000, -38195 / 10000,
-    -46428 / 10000, 52512 / 10000, -25366 / 10000,
-    -46428 / 10000, 39512 / 10000, -25366 / 10000,
-    -46428 / 10000, 26512 / 10000, -45251 / 10000,
-    -46428 / 10000, 13512 / 10000, -25366 / 10000,
-    -33428 / 10000, 117512 / 10000, -25366 / 10000,
-    -33428 / 10000, 104512 / 10000, -25366 / 10000,
-    -33428 / 10000, 91512 / 10000, -50383 / 10000,
-    -33428 / 10000, 78512 / 10000, -45892 / 10000,
-    -33428 / 10000, 65512 / 10000, -35629 / 10000,
-    -33428 / 10000, 52512 / 10000, -45766 / 10000,
-    -33428 / 10000, 39512 / 10000, -28536 / 10000,
-    -33428 / 10000, 26512 / 10000, -6190 / 10000,
-    -33428 / 10000, 13512 / 10000, -25366 / 10000,
-    -20428 / 10000, 117512 / 10000, -25366 / 10000,
-    -20428 / 10000, 104512 / 10000, -25366 / 10000,
-    -20428 / 10000, 91512 / 10000, -25366 / 10000,
-    -20428 / 10000, 78512 / 10000, -25366 / 10000,
-    -20428 / 10000, 65512 / 10000, -33654 / 10000,
-    -20428 / 10000, 52512 / 10000, -28799 / 10000,
-    -20428 / 10000, 39512 / 10000, -25366 / 10000,
-    -20428 / 10000, 26512 / 10000, -25366 / 10000,
-    -20428 / 10000, 13512 / 10000, -25366 / 10000,
-    -7428 / 10000, 117512 / 10000, -25366 / 10000,
-    -7428 / 10000, 104512 / 10000, -25366 / 10000,
-    -7428 / 10000, 91512 / 10000, 7348 / 10000,
-    -7428 / 10000, 78512 / 10000, -25366 / 10000,
-    -7428 / 10000, 65512 / 10000, -25366 / 10000,
-    -7428 / 10000, 52512 / 10000, -28554 / 10000,
-    -7428 / 10000, 39512 / 10000, -42670 / 10000,
-    -7428 / 10000, 26512 / 10000, -25366 / 10000,
-    -7428 / 10000, 13512 / 10000, -25366 / 10000,
-    5572 / 10000, 117512 / 10000, -25366 / 10000,
-    5572 / 10000, 104512 / 10000, -25366 / 10000,
-    5572 / 10000, 91512 / 10000, -25366 / 10000,
-    5572 / 10000, 78512 / 10000, -30466 / 10000,
-    5572 / 10000, 65512 / 10000, -36204 / 10000,
-    5572 / 10000, 52512 / 10000, -28554 / 10000,
-    5572 / 10000, 39512 / 10000, -25366 / 10000,
-    5572 / 10000, 26512 / 10000, -25366 / 10000,
-    5572 / 10000, 13512 / 10000, -25366 / 10000,
-    18572 / 10000, 117512 / 10000, -25366 / 10000,
-    18572 / 10000, 104512 / 10000, -25366 / 10000,
-    18572 / 10000, 91512 / 10000, -25366 / 10000,
-    18572 / 10000, 78512 / 10000, -25366 / 10000,
-    18572 / 10000, 65512 / 10000, -25366 / 10000,
-    18572 / 10000, 52512 / 10000, -31741 / 10000,
-    18572 / 10000, 39512 / 10000, -25366 / 10000,
-    18572 / 10000, 26512 / 10000, -25366 / 10000,
-    18572 / 10000, 13512 / 10000, -25366 / 10000,
-    31572 / 10000, 117512 / 10000, -25366 / 10000,
-    31572 / 10000, 104512 / 10000, -25366 / 10000,
-    31572 / 10000, 91512 / 10000, -25366 / 10000,
-    31572 / 10000, 78512 / 10000, -25366 / 10000,
-    31572 / 10000, 65512 / 10000, -25366 / 10000,
-    31572 / 10000, 52512 / 10000, -25366 / 10000,
-    31572 / 10000, 39512 / 10000, -25366 / 10000,
-    31572 / 10000, 26512 / 10000, -25366 / 10000,
-    31572 / 10000, 13512 / 10000, -25366 / 10000,
-];
-
-const TOWER_GRID_COORDINATE_ALLOCATION_TABLE: number[] = [
-    0, 0,
-    0, 1,
-    0, 2,
-    0, 3,
-    1, 0,
-    1, 1,
-
-    1, 2,
-    2, 0,
-    2, 1,
-    2, 2,
-    3, 0,
-    4, 0,
-
-    4, 1,
-    5, 0,
-    5, 1,
-    6, 0,
-    6, 1,
-    6, 2,
-
-    7, 0,
-    7, 1,
-    8, 0,
-    8, 1,
-    8, 2,
-    8, 3,
-
-    9, 0,
-    9, 1,
-    10, 0,
-    10, 1,
-    10, 2,
-    11, 0,
-
-    12, 0,
-    12, 1,
-    13, 0,
-    13, 1,
-    13, 2,
-    13, 3,
-
-    1, 3,
-    2, 3,
-    3, 1,
-    3, 2,
-    3, 3,
-    4, 2,
-
-    5, 2,
-    5, 3,
-    5, 4,
-    6, 3,
-    7, 2,
-    7, 3,
-
-    9, 2,
-    9, 3,
-    9, 5,
-    10, 3,
-    10, 4,
-    10, 5,
-
-    11, 1,
-    11, 2,
-    11, 3,
-    11, 4,
-    12, 2,
-    12, 3,
-
-    0, 4,
-    1, 4,
-    2, 4,
-    2, 5,
-    2, 6,
-    3, 4,
-
-    3, 5,
-    3, 6,
-    4, 3,
-    4, 4,
-    4, 5,
-    4, 6,
-
-    5, 5,
-    5, 6,
-    6, 4,
-    6, 5,
-    7, 4,
-    7, 5,
-
-    8, 4,
-    8, 5,
-    8, 6,
-    9, 4,
-    9, 6,
-    9, 7,
-
-    12, 4,
-    13, 4,
-    13, 5,
-    13, 6,
-    13, 7,
-    13, 8,
-
-    0, 5,
-    0, 6,
-    1, 5,
-    1, 6,
-    1, 7,
-    2, 7,
-
-    0, 7,
-    0, 8,
-    1, 8,
-    2, 8,
-    3, 7,
-    3, 8,
-
-    4, 7,
-    4, 8,
-    5, 7,
-    5, 8,
-    6, 6,
-    6, 7,
-
-    6, 8,
-    7, 6,
-    7, 7,
-    7, 8,
-    8, 7,
-    8, 8,
-
-    9, 8,
-    10, 6,
-    10, 7,
-    10, 8,
-    11, 7,
-    11, 8,
-
-    11, 5,
-    11, 6,
-    12, 5,
-    12, 6,
-    12, 7,
-    12, 8,
-];
-
-const BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1: number[] = [
-    0.1, 0.1, 0.1, 0.1, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0
-];
-
-const BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2: number[] = [
-    0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0
-];
-
-const FLARE_COLORS: vec4[] = [
-    [32 / 128, 128 / 128, 0, 0],
-    [128 / 128, 32 / 128, 64 / 128, 0],
-    [128 / 128, 0, 0, 0],
-    [64 / 128, 32 / 128, 128 / 128, 0],
-];
-
 const FLARE_HISTORY_LEN = 128;
 
-const OPENING_CUBE_BASE_TRANSLATIONS: number[] = [
-    35679 / 10000, 5447 / 10000, 25932 / 10000,
-    -9042 / 10000, -11173 / 10000, 37952 / 10000,
-    32639 / 10000, -26491 / 10000, 41075 / 10000,
-    -37296 / 10000, -23677 / 10000, 43654 / 10000,
-    -31017 / 10000, 22409 / 10000, 45429 / 10000,
-];
-
-const WARNING_CUBE_BASE_TRANSLATIONS: number[] = [
-    -104068 / 10000, 41636 / 10000, 50429 / 10000,
-    -129184 / 10000, -42708 / 10000, 43654 / 10000,
-    27639 / 10000, 1509 / 10000, 41075 / 10000,
-    40958 / 10000, -13173 / 10000, 30952 / 10000,
-    -24321 / 10000, 5447 / 10000, 27732 / 10000,
-];
-
 const OPENING_CUBE_COLOR_BIAS: vec3 = [-16, -16, 24];
-
 const WARNING_CUBE_COLOR_BIAS: vec3 = [0, 0, 0];
 
 const LIGHT_VECTOR_0: vec3 = [0, 0, -1];
 const LIGHT_VECTOR_1: vec3 = [0.5, 0.5, 0];
 const LIGHT_VECTOR_2: vec3 = [-0.5, -0.5, 0];
-
-const CAMERA_Z_STATE_THRESHOLDS: number[] = [
-    16, 56, 104, 320, 672, 800, 1160, 1160
-];
 
 /**
  * Any animated variables directly used in drawing should be kept here
@@ -493,6 +179,9 @@ export class OpeningModule extends BIOSModule<StableState> {
             this.towerEnabled[i] = false;
         }
 
+        const TOWER_GRID_COORDINATE_ALLOCATION_TABLE = this.biosScene.binConsts.TOWER_GRID_COORDINATE_ALLOCATION_TABLE;
+        const BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1 = this.biosScene.binConsts.BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1;
+        const BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2 = this.biosScene.binConsts.BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2;
         for (let historyIdx = 0; historyIdx < NUM_HISTORY_SLOTS; ++historyIdx) {
             const history = this.biosScene.mcHistory[historyIdx];
             if (!history.allocated) {
@@ -522,13 +211,14 @@ export class OpeningModule extends BIOSModule<StableState> {
             }
         }
 
+        const TOWER_GRID_BASE_TRANSLATIONS = this.biosScene.binConsts.TOWER_GRID_BASE_TRANSLATIONS;
         for (let x = 0; x < TOWER_GRID_WIDTH; ++x) {
             for (let y = 0; y < TOWER_GRID_HEIGHT; ++y) {
                 const towerIdx = x * TOWER_GRID_HEIGHT + y;
                 const translation = this.towerGridTranslations[towerIdx];
-                translation[0] = (TOWER_GRID_BASE_TRANSLATIONS[towerIdx * 3] + 4.8) * 4;
-                translation[1] = (TOWER_GRID_BASE_TRANSLATIONS[towerIdx * 3 + 1] - 6.5) * 4;
-                translation[2] = (TOWER_GRID_BASE_TRANSLATIONS[towerIdx * 3 + 2] + 4) * 12 + 150;
+                translation[0] = (TOWER_GRID_BASE_TRANSLATIONS[towerIdx * 4] + 4.8) * 4;
+                translation[1] = (TOWER_GRID_BASE_TRANSLATIONS[towerIdx * 4 + 1] - 6.5) * 4;
+                translation[2] = (TOWER_GRID_BASE_TRANSLATIONS[towerIdx * 4 + 2] + 4) * 12 + 150;
             }
         }
 
@@ -647,6 +337,15 @@ export class OpeningModule extends BIOSModule<StableState> {
     private flareLineSegs: vec3[] = nArray(NUM_FLARES * (FLARE_HISTORY_LEN - 1) * 2, vec3.create);
     private flareLineColorSegs: vec4[] = nArray(NUM_FLARES * (FLARE_HISTORY_LEN - 1) * 2, vec4.create);
     private flarePathPhase: number = 0;
+    private flareColors: vec4[] = nArray(NUM_FLARES, vec4.create);
+
+    private openingInitFlares() {
+        const FLARE_COLORS = this.biosScene.binConsts.FLARE_COLORS;
+        for (let i = 0; i < NUM_FLARES; ++i) {
+            for (let j = 0; j < 4; ++j)
+                this.flareColors[i][j] = FLARE_COLORS[i * 4 + j] / 128;
+        }
+    }
 
     private drawOpeningFlares() {
         for (let i = 0; i < NUM_FLARES; ++i) {
@@ -664,7 +363,7 @@ export class OpeningModule extends BIOSModule<StableState> {
             }
         }
 
-        this.biosScene.openingFlaresGeometry.draw(this.biosScene, this.mainInstList, this.flareTranslationBuf, FLARE_COLORS);
+        this.biosScene.openingFlaresGeometry.draw(this.biosScene, this.mainInstList, this.flareTranslationBuf, this.flareColors);
 
         if (this.flareHistoryLastFrame !== this.drawStableState.frameCounter >>> 0) {
             this.flareHistoryLastFrame = this.drawStableState.frameCounter >>> 0;
@@ -681,7 +380,7 @@ export class OpeningModule extends BIOSModule<StableState> {
                     vec3.copy(this.flareTranslationHistory[historyIdx], this.flareTranslations[i]);
                 }
 
-                const flareColor = FLARE_COLORS[i];
+                const flareColor = this.flareColors[i];
                 for (let h = 0; h < FLARE_HISTORY_LEN - 1; ++h) {
                     const sourceIdx = (this.flareTranslationHistoryCur + 1 + h) % FLARE_HISTORY_LEN;
                     const nextSourceIdx = (this.flareTranslationHistoryCur + 2 + h) % FLARE_HISTORY_LEN;
@@ -834,20 +533,22 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.requestedOverallOpeningState = openingState;
         this.openingInitAnimation();
         this.openingInitTowersFog();
+        this.openingInitFlares();
         this.initWarningScreenStuff();
         this.openingInitTextFade();
         this.frameCounter = 0;
     }
 
     private initOpeningCubes() {
+        const OPENING_CUBE_BASE_TRANSLATIONS = this.biosScene.binConsts.OPENING_CUBE_BASE_TRANSLATIONS;
         for (let i = 0; i < NUM_CUBES; ++i) {
             const rotationRateOut = this.cubeRotations_d[i];
             const rotationOut = this.tickStableState.cubeRotations[i];
             const translationOut = this.tickStableState.cubeTranslations[i];
 
-            translationOut[0] = OPENING_CUBE_BASE_TRANSLATIONS[i * 3] * 3.5;
-            translationOut[1] = OPENING_CUBE_BASE_TRANSLATIONS[i * 3 + 1] * 3.5;
-            translationOut[2] = OPENING_CUBE_BASE_TRANSLATIONS[i * 3 + 2] * -15.0 + 150.0;
+            translationOut[0] = OPENING_CUBE_BASE_TRANSLATIONS[i * 4] * 3.5;
+            translationOut[1] = OPENING_CUBE_BASE_TRANSLATIONS[i * 4 + 1] * 3.5;
+            translationOut[2] = OPENING_CUBE_BASE_TRANSLATIONS[i * 4 + 2] * -15.0 + 150.0;
 
             let fVar12 = (i + -2) * 0.8;
             if (fVar12 === 0.0) {
@@ -880,14 +581,15 @@ export class OpeningModule extends BIOSModule<StableState> {
     }
 
     private initWarningCubes() {
+        const WARNING_CUBE_BASE_TRANSLATIONS = this.biosScene.binConsts.WARNING_CUBE_BASE_TRANSLATIONS;
         for (let i = 0; i < NUM_CUBES; ++i) {
             const rotationRateOut = this.cubeRotations_d[i];
             const rotationOut = this.tickStableState.cubeRotations[i];
             const translationOut = this.tickStableState.cubeTranslations[i];
 
-            translationOut[0] = WARNING_CUBE_BASE_TRANSLATIONS[i * 3];
-            translationOut[1] = WARNING_CUBE_BASE_TRANSLATIONS[i * 3 + 1];
-            translationOut[2] = ((WARNING_CUBE_BASE_TRANSLATIONS[i * 3 + 2] - 2.5) * 128.0 + 800.0) - 12.0;
+            translationOut[0] = WARNING_CUBE_BASE_TRANSLATIONS[i * 4];
+            translationOut[1] = WARNING_CUBE_BASE_TRANSLATIONS[i * 4 + 1];
+            translationOut[2] = ((WARNING_CUBE_BASE_TRANSLATIONS[i * 4 + 2] - 2.5) * 128.0 + 800.0) - 12.0;
 
             let fVar16 = (i + -2) * 0.8;
             if (fVar16 === 0.0) {
@@ -936,6 +638,7 @@ export class OpeningModule extends BIOSModule<StableState> {
 
     private tickAnimation() {
         let newOverallOpeningState = this.overallOpeningState;
+        const CAMERA_Z_STATE_THRESHOLDS = this.biosScene.binConsts.CAMERA_Z_STATE_THRESHOLDS;
 
         if (this.tickStableState.cameraPosition[2] > CAMERA_Z_STATE_THRESHOLDS[this.animationProcessingState]) {
             this.animationProcessingState += 1;

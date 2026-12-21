@@ -1,4 +1,4 @@
-import {mat4, vec3} from "gl-matrix";
+import {mat4, vec3, vec4} from "gl-matrix";
 import {lerpAngle, MathConstants} from "../MathHelpers";
 
 const scratchVec: vec3 = vec3.create();
@@ -51,4 +51,19 @@ export function normalLightMatrix(out: mat4, l0: vec3, l1: vec3, l2: vec3): mat4
     out[11] = 0.0;
     out[15] = 1.0;
     return out;
+}
+
+interface IndexedArrayBufferView {
+    [index: number]: number;
+}
+
+export function extractVec4FromArrayTable<ViewType extends IndexedArrayBufferView>(target: vec4, source: ViewType, startIdx: number = 0) {
+    for (let j = 0; j < 4; ++j)
+        target[j] = source[j + startIdx];
+}
+
+export function extractVec4sFromArrayTable<ViewType extends IndexedArrayBufferView>(target: vec4[], source: ViewType, startIdx: number = 0) {
+    for (let i = 0; i < target.length; ++i)
+        for (let j = 0; j < 4; ++j)
+            target[i][j] = source[i * 4 + j + startIdx];
 }

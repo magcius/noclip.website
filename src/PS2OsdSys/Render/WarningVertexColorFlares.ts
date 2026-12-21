@@ -16,6 +16,7 @@ import IBIOSScene from "../IBIOSScene";
 import {BaseProgram} from "./Base";
 import {GfxRenderInstList} from "../../gfx/render/GfxRenderInstManager";
 import {fillVec4} from "../../gfx/helpers/UniformBufferHelpers";
+import {vec3} from "gl-matrix";
 
 export const NUM_WARNING_FLARES = 7;
 export const NUM_HISTORY_FRAMES = 20;
@@ -107,10 +108,10 @@ const NUM_FLARE_FAN_VERTS = 17;
 const NUM_FLARE_FAN_BLADES = NUM_FLARE_FAN_VERTS - 1;
 const NUM_VERT_FLOATS = 7;
 
-const INNER_FLARE_CENTER_COLOR: number[] = [ 0x80, 0x10, 0x28 ];
-const INNER_FLARE_RIM_COLOR: number[] = [ 0x0, 0x0, 0x0 ];
-const OUTER_FLARE_CENTER_COLOR: number[] = [ 0x30, 0x8, 0xc ];
-const OUTER_FLARE_RIM_COLOR: number[] = [ 0x0, 0x0, 0x0 ];
+const INNER_FLARE_CENTER_COLOR: vec3 = [ 0x80, 0x10, 0x28 ];
+const INNER_FLARE_RIM_COLOR: vec3 = [ 0x0, 0x0, 0x0 ];
+const OUTER_FLARE_CENTER_COLOR: vec3 = [ 0x30, 0x8, 0xc ];
+const OUTER_FLARE_RIM_COLOR: vec3 = [ 0x0, 0x0, 0x0 ];
 
 export default class WarningVertexColorFlaresGeometry {
     private readonly vertexBuffer: GfxBuffer;

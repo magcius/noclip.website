@@ -17,12 +17,15 @@ import {
 } from "../gfx/helpers/RenderGraphHelpers";
 import {ResourceID} from "./ResourceIDs";
 import {OpeningModule, OverallOpeningState} from "./Opening";
+import {extractVec4FromArrayTable, extractVec4sFromArrayTable} from "./Util";
 
 const scratchVec: vec3 = vec3.create();
 const scratchMtx: mat4 = mat4.create();
 
 const NUM_CRYSTALS = 12;
 const NUM_ORBS = 7;
+
+const RGBA_WHITE: vec4 = [0x80, 0x80, 0x80, 0x80];
 
 function cyclicUInt16LPF(current: number, target: number, coef: number): number {
     // Temporarily make signed for seamless interpolation at unsigned overflow.
@@ -267,19 +270,6 @@ function incrementallySeekRGBAToTarget(rgba: vec4, target: vec4, delta: number):
     return !changed;
 }
 
-const HOUR_REFRACTION_COLOR_TABLE: vec4[] = [
-    [0x2D, 0x55, 0x66, 0x80],
-    [0x44, 0x2F, 0x66, 0x80],
-    [0x2C, 0x47, 0x60, 0x80],
-    [0x33, 0x49, 0x6F, 0x80],
-    [0x33, 0x6F, 0x71, 0x80],
-];
-
-const MAIN_REFRACTION_COLOR_TABLE: vec4[] = [
-    [0xCA, 0xF6, 0xE7, 0x80],
-    [0xBB, 0xEB, 0xFF, 0x80],
-];
-
 interface BaseRenderBlock {
     texScrollStep: number;
     objMtx: mat4;
@@ -493,17 +483,6 @@ interface ClockDrawParams extends DrawParams {
     clipFromWorldMatrixInv: mat4,
 }
 
-const ORB_COLOR: vec4 = [0x30, 0x62, 0x80, 0x3c];
-const ORB_FLYIN_COLORS: vec4[] = [
-    [0x30, 0x62, 0x80, 0x3c],
-    [0x00, 0x80, 0x00, 0x3c],
-    [0x00, 0x80, 0x80, 0x3c],
-    [0x80, 0x00, 0x00, 0x3c],
-    [0x80, 0x00, 0x44, 0x3c],
-    [0x80, 0x44, 0x00, 0x3c],
-    [0x80, 0x80, 0x80, 0x3c]
-];
-
 const BG_BIAS_INTERP_TICKS = 40;
 const CONFIG_CUBES_INTERP_TICKS = 40;
 const SOME_OTHER_INTERP_TICKS = 10;
@@ -580,13 +559,20 @@ export class ClockModule extends BIOSModule<StableState> {
         incrementallySeekRGBAToTarget(this.tickStableState.mainCrystalReflectionRGBA, mainReflectionRGBA, 1);
     }
 
+    private hourRefractionColorTable: vec4[] = nArray(5, vec4.create);
+    private mainRefractionColorTable: vec4[] = nArray(2, vec4.create);
+    private initRefractionColorTables() {
+        extractVec4sFromArrayTable(this.hourRefractionColorTable, this.biosScene.binConsts.HOUR_REFRACTION_COLOR_TABLE);
+        extractVec4sFromArrayTable(this.mainRefractionColorTable, this.biosScene.binConsts.MAIN_REFRACTION_COLOR_TABLE);
+    }
+
     private nextHourRefractionColor8FrameCounter: number = 0;
     private nextHourRefractionColorCur: number = 0;
     private getNextHourRefractionColor(out: vec4) {
         if (this.nextHourRefractionColor8FrameCounter++ >= 8) {
             this.nextHourRefractionColor8FrameCounter = 0;
-            if (incrementallySeekRGBAToTarget(out, HOUR_REFRACTION_COLOR_TABLE[this.nextHourRefractionColorCur], 1)) {
-                this.nextHourRefractionColorCur = (this.nextHourRefractionColorCur + 1) % HOUR_REFRACTION_COLOR_TABLE.length;
+            if (incrementallySeekRGBAToTarget(out, this.hourRefractionColorTable[this.nextHourRefractionColorCur], 1)) {
+                this.nextHourRefractionColorCur = (this.nextHourRefractionColorCur + 1) % this.hourRefractionColorTable.length;
             }
         }
     }
@@ -596,8 +582,8 @@ export class ClockModule extends BIOSModule<StableState> {
     private getMainRefractionColor(out: vec4) {
         if (this.nextMainRefractionColor8FrameCounter++ >= 8) {
             this.nextMainRefractionColor8FrameCounter = 0;
-            if (incrementallySeekRGBAToTarget(out, MAIN_REFRACTION_COLOR_TABLE[this.nextMainRefractionColorCur], 1)) {
-                this.nextMainRefractionColorCur = (this.nextMainRefractionColorCur + 1) % MAIN_REFRACTION_COLOR_TABLE.length;
+            if (incrementallySeekRGBAToTarget(out, this.mainRefractionColorTable[this.nextMainRefractionColorCur], 1)) {
+                this.nextMainRefractionColorCur = (this.nextMainRefractionColorCur + 1) % this.mainRefractionColorTable.length;
             }
         }
     }
@@ -780,18 +766,17 @@ export class ClockModule extends BIOSModule<StableState> {
     }
 
     private initClockProgress() {
-        // TODO: Make these symbolic constants?
-        vec4.set(this.mainRefractionRGBA, 0x80, 0x80, 0x80, 0x80);
-        vec4.set(this.mainReflectionRGBA, 0x80, 0x80, 0x80, 0x80);
+        vec4.copy(this.mainRefractionRGBA, RGBA_WHITE);
+        vec4.copy(this.mainReflectionRGBA, RGBA_WHITE);
         this.initClockProgressValues();
         this.tickClockProgressInternal();
         for (let i = 0; i < NUM_CRYSTALS; ++i) {
             this.tickStableState.crystalStates[(i + this.tickStableState.activeHourIdx) % NUM_CRYSTALS].crystalLengthScale = 0;
             this.tickStableState.crystalStates[i].crystalFillInterp = 0;
             if (i === this.tickStableState.activeHourIdx) {
-                vec4.set(this.tickStableState.crystalStates[i].refractionRGBA, 0x80, 0x80, 0x80, 0x80);
+                vec4.copy(this.tickStableState.crystalStates[i].refractionRGBA, RGBA_WHITE);
             } else {
-                vec4.set(this.tickStableState.crystalStates[i].refractionRGBA, 0x80, 0x80, 0x80, 0x80);
+                vec4.copy(this.tickStableState.crystalStates[i].refractionRGBA, RGBA_WHITE);
             }
         }
         for (let i = 0; i < NUM_ORBS; ++i) {
@@ -985,6 +970,13 @@ export class ClockModule extends BIOSModule<StableState> {
         }
     }
 
+    private orbColor: vec4 = vec4.create();
+    private orbFlyInColors: vec4[] = nArray(NUM_ORBS, vec4.create);
+    private initOrbColors() {
+        extractVec4FromArrayTable(this.orbColor, this.biosScene.binConsts.CLOCK_ORB_COLORS);
+        extractVec4sFromArrayTable(this.orbFlyInColors, this.biosScene.binConsts.CLOCK_ORB_COLORS, 4);
+    }
+
     private orbLineHistory: OrbLineHistory[] = nArray(NUM_ORBS, makeOrbLineHistory);
     private useOrbColor: vec4 = vec4.create();
     private useOrbPos: vec3 = vec3.create();
@@ -1031,11 +1023,11 @@ export class ClockModule extends BIOSModule<StableState> {
         }
 
         if (this.drawStableState.orbInterpState === OrbInterpState.Decreasing && object.orbIdx === 0) {
-            vec4.lerp(this.useOrbColor, ORB_FLYIN_COLORS[0], ORB_COLOR, this.drawStableState.orbMainLerp / 128);
+            vec4.lerp(this.useOrbColor, this.orbFlyInColors[0], this.orbColor, this.drawStableState.orbMainLerp / 128);
         } else if (this.drawStableState.orbInterpState === OrbInterpState.IncreasingWithTrigger) {
-            vec4.lerp(this.useOrbColor, ORB_FLYIN_COLORS[object.orbIdx], ORB_COLOR, this.drawStableState.orbMainLerp / 128);
+            vec4.lerp(this.useOrbColor, this.orbFlyInColors[object.orbIdx], this.orbColor, this.drawStableState.orbMainLerp / 128);
         } else {
-            vec4.copy(this.useOrbColor, ORB_COLOR);
+            vec4.copy(this.useOrbColor, this.orbColor);
         }
 
         this.useOrbColor[3] *= this.drawStableState.orbAlphaLerp;
@@ -1323,12 +1315,12 @@ export class ClockModule extends BIOSModule<StableState> {
             clipFromWorldMatrixInv
         };
 
-        if (this.drawStableState.orbInterpState === OrbInterpState.Idle)
+        const withCrystals = this.drawStableState.crystalStates[0].crystalLengthScale > 0.05;
+        if (withCrystals && this.drawStableState.orbInterpState === OrbInterpState.Idle)
             this.drawBG(clockDrawParams);
 
         this.updateRenderObjects(params.viewerInput.camera.viewMatrix);
 
-        const withCrystals = this.drawStableState.crystalStates[0].crystalLengthScale > 0.05;
         this.drawRefractivePass(clockDrawParams, withCrystals);
 
         onscreenStateTracker.flushRenderPass(params.builder);
@@ -1370,6 +1362,8 @@ export class ClockModule extends BIOSModule<StableState> {
         vec3.set(this.eyeDirection, 0, 0, 1);
         vec3.set(this.eyeUpDirection, 0, 1, 0);
         vec3.set(this.cameraPosition, 0, 0, -103);
+        this.initOrbColors();
+        this.initRefractionColorTables();
         this.updateClockFromLatestRTC(null);
         this.initClockProgress();
 
