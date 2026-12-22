@@ -35,11 +35,6 @@ enum FontelloIcon {
     resize_small = '\ue803',
     play = '\ue804',
     fast_backward = '\ue805',
-    volume_off = '\ue806',
-    volume_down = '\ue807',
-    volume = '\ue808',
-    volume_up = '\ue809',
-    cw = '\ue80a',
 };
 
 function setFontelloIcon(elem: HTMLElement, icon: FontelloIcon): void {
@@ -1250,18 +1245,7 @@ class SceneSelect extends Panel {
         this.sceneDescList.setItems(this.sceneDescs.map((g): ScrollSelectItem => {
             if (typeof g === 'string')
                 return { type: ScrollSelectItemType.Header, name: g };
-            else if (g.audio) {
-                const fullSpan = document.createElement('span');
-                const textSpan = document.createElement('span');
-                textSpan.textContent = g.name;
-                fullSpan.appendChild(textSpan);
-                const audioIconSpan = document.createElement('span');
-                audioIconSpan.style.paddingLeft = '10px';
-                audioIconSpan.style.textShadow = '0 0 2px black';
-                setFontelloIcon(audioIconSpan, FontelloIcon.volume);
-                fullSpan.appendChild(audioIconSpan);
-                return { type: ScrollSelectItemType.Selectable, name: g.name, html: fullSpan };
-            } else
+            else
                 return { type: ScrollSelectItemType.Selectable, name: g.name };
         }));
         this.syncFlairs();
@@ -2368,90 +2352,6 @@ export class LayerPanel extends Panel {
     }
 }
 
-class VolumeSlider implements BottomBarWidget {
-    public onchanged: ((vol: number, interactive: boolean) => void) | null = null;
-    public elem: HTMLElement;
-    private ball: HTMLElement;
-
-    static readonly BAR_WIDTH: number = 128;
-
-    constructor() {
-        this.elem = document.createElement('div');
-        this.elem.style.position = 'relative';
-        this.elem.style.width = `${VolumeSlider.BAR_WIDTH}px`;
-        this.elem.style.height = '100%';
-        this.elem.style.display = 'none';
-        this.elem.style.alignItems = 'center';
-        this.elem.style.pointerEvents = 'auto';
-        this.elem.onpointerdown = this.onPointerDown.bind(this);
-
-        const bar = document.createElement('div');
-        bar.style.backgroundColor = 'white';
-        bar.style.width = '100%';
-        bar.style.height = '3px';
-        bar.style.borderRadius = '2px';
-        bar.style.userSelect = 'none';
-        bar.style.boxShadow = '0px 0px 2px black';
-        this.elem.appendChild(bar);
-
-        this.ball = document.createElement('div');
-        this.ball.style.backgroundColor = 'white';
-        this.ball.style.position = 'absolute';
-        this.ball.style.width = '16px';
-        this.ball.style.height = '16px';
-        this.ball.style.borderRadius = '8px';
-        this.ball.style.left = '-8px';
-        this.ball.style.pointerEvents = 'auto';
-        this.ball.style.userSelect = 'none';
-        this.ball.style.boxShadow = '0px 0px 2px black';
-        this.ball.onpointerdown = this.onPointerDown.bind(this);
-        this.ball.onpointerup = this.onPointerUp.bind(this);
-        this.ball.onpointercancel = this.onPointerUp.bind(this);
-        this.elem.appendChild(this.ball);
-    }
-
-    private onPointerDown(ev: PointerEvent) {
-        this.ball.onpointermove = this.onPointerMove.bind(this);
-        this.ball.setPointerCapture(ev.pointerId);
-        this.onPointerMove(ev);
-    }
-
-    private sendChangedEvent(ev: PointerEvent, interactive: boolean) {
-        const elemRect = this.elem.getBoundingClientRect();
-        const newX = clamp(ev.x, elemRect.left, elemRect.right) - elemRect.left;
-        this.ball.style.left = `${newX - 8}px`;
-        if (this.onchanged)
-            this.onchanged(newX / (elemRect.right - elemRect.left), interactive);
-    }
-
-    private onPointerMove(ev: PointerEvent) {
-        this.sendChangedEvent(ev, true);
-    }
-
-    private onPointerUp(ev: PointerEvent) {
-        this.ball.onpointermove = null;
-        this.ball.releasePointerCapture(ev.pointerId);
-        this.sendChangedEvent(ev, false);
-    }
-
-    public setVisible(v: boolean): void {
-        this.elem.style.display = v ? 'flex' : 'none';
-    }
-
-    public setVolume(vol: number): void {
-        const elemRect = this.elem.getBoundingClientRect();
-        const newX = clamp(vol, 0, 1) * (elemRect.right - elemRect.left);
-        this.ball.style.left = `${newX - 8}px`;
-    }
-
-    public setArea(): void {
-    }
-
-    public isAnyPanelExpanded(): boolean {
-        return false;
-    }
-}
-
 class CameraSpeedIndicator implements BottomBarWidget {
     public elem: HTMLElement;
 
@@ -2635,7 +2535,6 @@ abstract class SingleIconButton implements BottomBarWidget {
         this.tooltipElem.style.pointerEvents = 'none';
         this.tooltipElem.style.userSelect = 'none';
         this.tooltipElem.style.opacity = '0';
-        this.tooltipElem.style.whiteSpace = 'nowrap';
         this.elem.appendChild(this.tooltipElem);
     }
 
@@ -2811,38 +2710,6 @@ class ShareButton extends PanelButton {
     }
 }
 
-class MuteButton extends SingleIconButton {
-    public onmuteunmute: ((muted: boolean) => void) | null = null;
-
-    constructor() {
-        super();
-        this.elem.style.display = 'none';
-        this.syncStyle();
-    }
-
-    private mute: boolean = false;
-    private isMute() {
-        return this.mute;
-    }
-
-    public setMute(mute: boolean) {
-        this.mute = mute;
-        this.syncStyle();
-    }
-
-    public override syncStyle() {
-        super.syncStyle();
-        setFontelloIcon(this.icon, this.isMute() ? FontelloIcon.volume_off : FontelloIcon.volume);
-        this.tooltipElem.textContent = this.isMute() ? 'Unmute' : 'Mute';
-    }
-
-    public onClick() {
-        this.setMute(!this.mute);
-        if (this.onmuteunmute !== null)
-            this.onmuteunmute(this.mute);
-    }
-}
-
 class FullscreenButton extends SingleIconButton {
     constructor() {
         super();
@@ -2872,43 +2739,22 @@ class FullscreenButton extends SingleIconButton {
 
 class PlayPauseButton extends SingleIconButton {
     public onplaypause: ((shouldBePlaying: boolean) => void) | null = null;
-    public isPlaying: boolean = false;
-    public inAutoplayFailure: boolean = false;
-
-    constructor() {
-        super();
-        this.syncStyle();
-    }
+    public isPlaying: boolean;
 
     public override syncStyle(): void {
         super.syncStyle();
         setFontelloIcon(this.icon, this.isPlaying ? FontelloIcon.pause : FontelloIcon.play);
-        if (this.inAutoplayFailure) {
-            this.tooltipElem.textContent = 'Click to play with audio';
-            this.isHover = true;
-            super.syncStyle();
-        } else
-            this.tooltipElem.textContent = this.isPlaying ? 'Pause' : 'Play';
+        this.tooltipElem.textContent = this.isPlaying ? 'Pause' : 'Play';
     }
 
     public setIsPlaying(isPlaying: boolean): void {
         this.isPlaying = isPlaying;
-        this.inAutoplayFailure = false;
         this.syncStyle();
     }
 
     public onClick() {
         if (this.onplaypause !== null)
             this.onplaypause(!this.isPlaying);
-    }
-
-    public setAutoplayFailure() {
-        this.inAutoplayFailure = true;
-        this.syncStyle();
-    }
-
-    public override isAnyPanelExpanded(): boolean {
-        return super.isAnyPanelExpanded() || this.inAutoplayFailure;
     }
 }
 
@@ -2933,8 +2779,6 @@ export class UI {
     private studioSidePanel: StudioSidePanel;
     private studioPanel: StudioPanel;
 
-    public muteButton = new MuteButton();
-    public volumeSlider = new VolumeSlider();
     public cameraSpeedIndicator = new CameraSpeedIndicator();
     private bottomBar = new BottomBar();
     public playPauseButton = new PlayPauseButton();
@@ -3000,8 +2844,6 @@ export class UI {
         this.toplevel.appendChild(this.debugFloaterHolder.elem);
 
         this.toplevel.appendChild(this.bottomBar.elem);
-        this.bottomBar.addWidgets(BottomBarArea.Left, this.muteButton);
-        this.bottomBar.addWidgets(BottomBarArea.Left, this.volumeSlider);
         this.bottomBar.addWidgets(BottomBarArea.Left, this.cameraSpeedIndicator);
         this.bottomBar.addWidgets(BottomBarArea.Center, this.playPauseButton);
         this.bottomBar.addWidgets(BottomBarArea.Right, this.shareButton);
