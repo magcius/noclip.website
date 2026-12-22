@@ -43,7 +43,6 @@ export default defineConfig({
       { from: 'node_modules/librw/lib/librw.wasm', to: 'static/js/[name][ext]' },
       { from: 'src/vendor/basis_universal/basis_transcoder.wasm', to: 'static/js/[name][ext]' },
     ],
-    assetPrefix: './',
   },
   // Enable async TypeScript type checking.
   plugins: [pluginTypeCheck()],
