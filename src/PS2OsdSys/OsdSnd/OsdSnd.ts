@@ -363,7 +363,7 @@ function makeVoiceState(): VoiceState {
  * .SQ .HD .BD formats documented at:
  * https://problemkaputt.de/psxspx-cdrom-file-audio-other-formats.htm
  */
-export default class OsdSnd extends SPU2 {
+export class OsdSnd extends SPU2 {
     static readonly MAX_VOICES = 24;
     private seqStates: Set<SequenceState> = new Set();
     private voiceStates: VoiceState[] = nArray(OsdSnd.MAX_VOICES, makeVoiceState);

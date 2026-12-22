@@ -261,14 +261,14 @@ export class FPSCameraController implements CameraController {
     }
 
     public setKeyMoveSpeed(speed: number): void {
-        this.keyMoveSpeed = Math.max(speed, 0.1);
+        this.keyMoveSpeed = Math.max(speed, 1);
     }
 
     public getKeyMoveSpeed(): number {
         return this.keyMoveSpeed;
     }
 
-    public update(inputManager: InputManager, dt: number, sceneTimeScale: number): CameraUpdateResult {
+    public update(inputManager: InputManager, dt: number): CameraUpdateResult {
         const camera = this.camera;
         let updated = false;
 
@@ -440,7 +440,7 @@ export class StudioCameraController extends FPSCameraController {
         super();
     }
 
-    public override update(inputManager: InputManager, dt: number, sceneTimeScale: number): CameraUpdateResult {
+    public override update(inputManager: InputManager, dt: number): CameraUpdateResult {
         let result;
 
         if (this.isAnimationPlaying) {
@@ -450,7 +450,7 @@ export class StudioCameraController extends FPSCameraController {
             // Set result to unchanged to prevent needless savestate creation during playback.
             result = CameraUpdateResult.Unchanged;
         } else {
-            result = super.update(inputManager, dt, sceneTimeScale);
+            result = super.update(inputManager, dt);
 
             this.studioPanel.drawWorldHelpers(this.camera.clipFromWorldMatrix);
         }

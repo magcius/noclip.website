@@ -11,7 +11,7 @@ import ClockCrystalGeometry from "./Render/ClockCrystal";
 import FullscreenBlitGeometry from "./Render/FullscreenBlit";
 import ClockOrbSpriteGeometry from "./Render/ClockOrbSprite";
 import {ResourceID} from "./ResourceIDs";
-import OsdSnd, {SequenceState} from "./OsdSnd/OsdSnd";
+import {OsdSnd, SequenceState} from "./OsdSnd/OsdSnd";
 import InputManager from "../InputManager";
 import FullscreenColorGeometry from "./Render/FullscreenColor";
 import ClockVignetteGeometry from "./Render/ClockVignette";

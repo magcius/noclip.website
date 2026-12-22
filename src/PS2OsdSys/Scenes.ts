@@ -14,7 +14,7 @@ import {SceneAudioContext, SceneGfx, ViewerRenderInput} from "../viewer";
 import * as UI from "../ui";
 import {FakeTextureHolder} from "../TextureHolder";
 import {BIOSROM} from "./BIOSROM";
-import OsdSnd, {HD, SequenceState} from "./OsdSnd/OsdSnd";
+import {HD, OsdSnd, SequenceState} from "./OsdSnd/OsdSnd";
 import {ResourceID} from "./ResourceIDs";
 import IBIOSScene from "./IBIOSScene";
 import OpeningFogGeometry from "./Render/OpeningFog";
