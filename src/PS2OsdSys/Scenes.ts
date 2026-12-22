@@ -597,7 +597,7 @@ class OsdSysSceneDesc implements SceneDesc {
     }
 
     public async createScene(device: GfxDevice, sceneContext: SceneContext): Promise<SceneGfx> {
-        const biosBuffer = await sceneContext.dataFetcher.fetchData("PS2OsdSys/bios.bin");
+        const biosBuffer = await sceneContext.dataFetcher.fetchData("https://cirrusneptune.github.io/noclip-data/PS2OsdSys/bios.bin");
         return new BIOSScene(sceneContext, new BIOSROM(biosBuffer, sceneContext.device), this.scene);
     }
 }
