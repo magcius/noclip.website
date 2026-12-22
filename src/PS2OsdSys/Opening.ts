@@ -432,10 +432,6 @@ export class OpeningModule extends BIOSModule<StableState> {
         this.biosScene.multipassCubeGeometry.draw(this.biosScene, this.frontfaceRefractInstList, this.backfaceRefractInstList, params);
     }
 
-    private drawWarningFlareTexSprites() {
-
-    }
-
     private flareGrowFactor = 0;
     private warningFlareFrame = 0;
     private drawWarningFlares() {
@@ -692,7 +688,6 @@ export class OpeningModule extends BIOSModule<StableState> {
                 vec3.zero(this.cameraPosition_d);
                 vec3.zero(this.cameraPosition_dd);
                 vec3.zero(this.cameraPosition_ddd);
-                // TODO: Warning screen logic
                 if (this.warningEndStartFrame === 0) {
                     wantsNextSceneState = this.biosScene.wantsNextSceneState;
                     if (this.biosScene.wantsNextSceneState)
@@ -849,6 +844,8 @@ export class OpeningModule extends BIOSModule<StableState> {
 
         const alpha = Math.min(0x70, this.drawStableState.sceTextAlpha);
         //console.log(`Drawing SCE at ${alpha} alpha`);
+
+        // TODO: do we care about drawing this?
     }
 
     private tickWarningText() {
@@ -872,6 +869,8 @@ export class OpeningModule extends BIOSModule<StableState> {
 
         const alpha = Math.min(0x70, this.drawStableState.warningTextAlpha);
         //console.log(`Drawing warning at ${alpha} alpha`);
+
+        // TODO: do we care about drawing this?
     }
 
     private tickTextFade() {
