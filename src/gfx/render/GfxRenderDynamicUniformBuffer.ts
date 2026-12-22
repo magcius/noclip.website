@@ -21,11 +21,11 @@ export class GfxRenderDynamicUniformBuffer {
     }
 
     private findPageIndex(byteOffset: number): number {
-        return (byteOffset / this.uniformBufferMaxPageByteSize * 4) | 0;
+        return (byteOffset / this.uniformBufferMaxPageByteSize) | 0;
     }
 
     public allocateChunk(wordCount: number): number {
-        wordCount = alignNonPowerOfTwo(wordCount, this.uniformBufferByteAlignment);
+        wordCount = alignNonPowerOfTwo(wordCount, this.uniformBufferByteAlignment >>> 2);
 
         const byteSize = wordCount * 4;
         assert(byteSize <= this.uniformBufferMaxPageByteSize);
@@ -45,15 +45,15 @@ export class GfxRenderDynamicUniformBuffer {
 
     private ensureShadowBuffer(byteOffset: number, byteSize: number): void {
         if (this.shadowBufferU8 === null) {
-            const newWordCount = alignNonPowerOfTwo(this.currentByteOffset, this.uniformBufferMaxPageByteSize);
-            const buffer = new ArrayBuffer(newWordCount << 2);
+            const newByteSize = alignNonPowerOfTwo(this.currentByteOffset, this.uniformBufferMaxPageByteSize);
+            const buffer = new ArrayBuffer(newByteSize);
             this.shadowBufferU8 = new Uint8Array(buffer);
             this.shadowBufferF32 = new Float32Array(buffer);
         } else if (byteOffset + byteSize >= this.shadowBufferF32!.byteLength) {
             assert(byteOffset < this.currentByteOffset && byteOffset + byteSize <= this.currentByteOffset);
 
             // Grow logarithmically, aligned to page size.
-            const newByteSize = alignNonPowerOfTwo(Math.max(this.currentByteOffset, this.shadowBufferF32!.length * 2), this.uniformBufferMaxPageByteSize);
+            const newByteSize = alignNonPowerOfTwo(Math.max(this.currentByteOffset, this.shadowBufferF32!.byteLength * 2), this.uniformBufferMaxPageByteSize);
             const buffer = this.shadowBufferU8.buffer;
             const newBuffer = buffer.transfer(newByteSize);
 
