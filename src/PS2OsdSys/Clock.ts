@@ -70,6 +70,16 @@ function interpolateClockCrystalStableState(out: ClockCrystalStableState, a: Clo
     vec4.lerp(out.flowRGBA, a.flowRGBA, b.flowRGBA, alpha);
 }
 
+const DEBUG_COLOR_TABLE: vec4[] = [
+    [0x80, 0x0, 0x0, 0x80],
+    [0x80, 0x40, 0x0, 0x80],
+    [0x80, 0x80, 0x0, 0x80],
+    [0x0, 0x80, 0x0, 0x80],
+    [0x0, 0x80, 0x80, 0x80],
+    [0x0, 0x0, 0x80, 0x80],
+    [0x80, 0x0, 0x80, 0x80],
+];
+
 /**
  * Any animated variables directly used in drawing should be kept here
  * and linear interpolated with the previous to resolve the stable tick results
@@ -402,7 +412,7 @@ class RenderTargetStateTracker {
             const resolveBindings = this.resolveBindings;
             this.resolveBindings = [];
             const instList = this.instList;
-            this.instList = new GfxRenderInstList();
+            this.instList = new GfxRenderInstList(null);
 
             pass.setDebugName(this.debugName);
             pass.attachRenderTargetID(GfxrAttachmentSlot.Color0, this.colorTargetID);
@@ -913,14 +923,58 @@ export class ClockModule extends BIOSModule<StableState> {
     }
 
     private drawRefractivePass(clockDrawParams: ClockDrawParams, withCrystals: boolean) {
+        if (!withCrystals) {
+            for (let i = 0; i < this.sortedRenderObjects.length; ++i) {
+                const renderObject = this.sortedRenderObjects[i];
+                if (renderObject instanceof OrbRenderObject)
+                    this.drawOrb(clockDrawParams, renderObject);
+            }
+            return;
+        }
+
+        // Resolve render targets with crystals grouped as pairs reflected across the view axis.
+        // It is not possible for either crystal in the pair to overlap its samples, so we can
+        // batch these draws together to gain some pass parallelization. This requires a total
+        // of 7 resolve cycles instead of 12 (far crystal, 5x mid crystal pairs, close crystal).
+        let groupedCrystals: CrystalRenderObject[] = [];
+        let groupedOrbs: OrbRenderObject[] = [];
+        const flushGroupedRenderObjects = () => {
+            if (groupedCrystals.length) {
+                clockDrawParams.offscreen1StateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen0StateTracker, "offscreen");
+                for (let i = 0; i < groupedCrystals.length; ++i) {
+                    const renderObject = groupedCrystals[i];
+                    this.drawCrystalRefractivePass(clockDrawParams, renderObject, false);
+                }
+                clockDrawParams.onscreenStateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen1StateTracker, "offscreen");
+                clockDrawParams.offscreen0StateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen1StateTracker, "offscreen");
+                for (let i = 0; i < groupedCrystals.length; ++i) {
+                    const renderObject = groupedCrystals[i];
+                    this.drawCrystalRefractivePass(clockDrawParams, renderObject, true);
+                }
+            }
+
+            for (let i = 0; i < groupedOrbs.length; ++i) {
+                const renderObject = groupedOrbs[i];
+                this.drawOrb(clockDrawParams, renderObject);
+            }
+
+            groupedCrystals.length = 0;
+            groupedOrbs.length = 0;
+        };
+
+        let crystalIndex = 0;
         for (let i = 0; i < this.sortedRenderObjects.length; ++i) {
             const renderObject = this.sortedRenderObjects[i];
             if (renderObject instanceof OrbRenderObject) {
-                this.drawOrb(clockDrawParams, renderObject);
-            } else if (withCrystals && renderObject instanceof CrystalRenderObject) {
-                this.drawCrystalRefractivePass(clockDrawParams, renderObject);
+                groupedOrbs.push(renderObject);
+            } else if (renderObject instanceof CrystalRenderObject) {
+                if (crystalIndex === 0 || ((crystalIndex + 1) % 2) === 0)
+                    flushGroupedRenderObjects();
+                groupedCrystals.push(renderObject);
+                ++crystalIndex;
             }
         }
+        flushGroupedRenderObjects();
     }
 
     private drawReflectivePass(clockDrawParams: ClockDrawParams, withCrystals: boolean) {
@@ -1106,7 +1160,7 @@ export class ClockModule extends BIOSModule<StableState> {
 
     private topCrystalInnerMtx: mat4 = mat4.create();
     private topCrystalOuterMtx: mat4 = mat4.create();
-    private drawCrystalRefractivePass(clockDrawParams: ClockDrawParams, object: CrystalRenderObject) {
+    private drawCrystalRefractivePass(clockDrawParams: ClockDrawParams, object: CrystalRenderObject, frontface: boolean) {
         const block = object.block;
         if (block.objScale[1] < 0)
             return;
@@ -1122,64 +1176,69 @@ export class ClockModule extends BIOSModule<StableState> {
             scratchVec[1] *= 1 - object.scaleInterp;
             mat4.scale(this.topCrystalOuterMtx, scratchMtx, scratchVec);
 
-            clockDrawParams.offscreen1StateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen0StateTracker, "offscreen");
-            clockDrawParams.offscreen1StateTracker.setDebugName("Crystal Refract Offscreen Backface");
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.offscreen1StateTracker.getInstList(), false,
-                this.topCrystalInnerMtx, object.boostRefractionRgba, object.boostViewDotScale,
-                block.refraction, block.texScrollStep, 0, block.stScroll, block.refractBumpRGBA);
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.offscreen1StateTracker.getInstList(), false,
-                this.topCrystalOuterMtx, block.refractionRGBA, block.viewDotScale,
-                block.refraction, block.texScrollStep, 0, block.stScroll, block.refractBumpRGBA);
+            if (!frontface) {
 
-            clockDrawParams.onscreenStateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen1StateTracker, "offscreen");
-            clockDrawParams.onscreenStateTracker.setDebugName("Crystal Refract Onscreen Frontface");
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.onscreenStateTracker.getInstList(), true,
-                this.topCrystalInnerMtx, object.boostRefractionRgba, object.boostViewDotScale,
-                block.refraction, block.texScrollStep, 0, block.stScroll, [0,0,0,0]);
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.onscreenStateTracker.getInstList(), true,
-                this.topCrystalOuterMtx, block.refractionRGBA, block.viewDotScale,
-                block.refraction, block.texScrollStep, 0, block.stScroll, [0,0,0,0]);
+                clockDrawParams.offscreen1StateTracker.setDebugName("Crystal Refract Offscreen Backface");
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.offscreen1StateTracker.getInstList(), false,
+                    this.topCrystalInnerMtx, object.boostRefractionRgba, object.boostViewDotScale,
+                    block.refraction, block.texScrollStep, 0, block.stScroll, block.refractBumpRGBA);
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.offscreen1StateTracker.getInstList(), false,
+                    this.topCrystalOuterMtx, block.refractionRGBA, block.viewDotScale,
+                    block.refraction, block.texScrollStep, 0, block.stScroll, block.refractBumpRGBA);
 
-            clockDrawParams.offscreen0StateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen1StateTracker, "offscreen");
-            clockDrawParams.offscreen0StateTracker.setDebugName("Crystal Refract Offscreen Frontface");
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.offscreen0StateTracker.getInstList(), true,
-                this.topCrystalInnerMtx, object.boostRefractionRgba, object.boostViewDotScale,
-                block.refraction, block.texScrollStep, 0xff, block.stScroll, [0,0,0,0]);
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.offscreen0StateTracker.getInstList(), true,
-                this.topCrystalOuterMtx, block.refractionRGBA, block.viewDotScale,
-                block.refraction, block.texScrollStep, 0xff, block.stScroll, [0,0,0,0]);
+            } else {
+
+                clockDrawParams.onscreenStateTracker.setDebugName("Crystal Refract Onscreen Frontface");
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.onscreenStateTracker.getInstList(), true,
+                    this.topCrystalInnerMtx, object.boostRefractionRgba, object.boostViewDotScale,
+                    block.refraction, block.texScrollStep, 0, block.stScroll, [0,0,0,0]);
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.onscreenStateTracker.getInstList(), true,
+                    this.topCrystalOuterMtx, block.refractionRGBA, block.viewDotScale,
+                    block.refraction, block.texScrollStep, 0, block.stScroll, [0,0,0,0]);
+
+                clockDrawParams.offscreen0StateTracker.setDebugName("Crystal Refract Offscreen Frontface");
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.offscreen0StateTracker.getInstList(), true,
+                    this.topCrystalInnerMtx, object.boostRefractionRgba, object.boostViewDotScale,
+                    block.refraction, block.texScrollStep, 0xff, block.stScroll, [0,0,0,0]);
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.offscreen0StateTracker.getInstList(), true,
+                    this.topCrystalOuterMtx, block.refractionRGBA, block.viewDotScale,
+                    block.refraction, block.texScrollStep, 0xff, block.stScroll, [0,0,0,0]);
+
+            }
 
         } else {
 
             mat4.scale(scratchMtx, block.objMtx, block.objScale);
 
-            clockDrawParams.offscreen1StateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen0StateTracker, "offscreen");
-            clockDrawParams.offscreen1StateTracker.setDebugName("Crystal Refract Offscreen Backface");
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.offscreen1StateTracker.getInstList(), false,
-                scratchMtx, block.refractionRGBA, block.viewDotScale,
-                block.refraction, block.texScrollStep, 0, block.stScroll, block.refractBumpRGBA);
+            if (!frontface) {
 
-            clockDrawParams.onscreenStateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen1StateTracker, "offscreen");
-            clockDrawParams.onscreenStateTracker.setDebugName("Crystal Refract Onscreen Frontface");
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.onscreenStateTracker.getInstList(), true,
-                scratchMtx, block.refractionRGBA, block.viewDotScale,
-                block.refraction, block.texScrollStep, 0, block.stScroll, [0,0,0,0]);
+                clockDrawParams.offscreen1StateTracker.setDebugName("Crystal Refract Offscreen Backface");
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.offscreen1StateTracker.getInstList(), false,
+                    scratchMtx, block.refractionRGBA, block.viewDotScale,
+                    block.refraction, block.texScrollStep, 0, block.stScroll, block.refractBumpRGBA);
 
-            clockDrawParams.offscreen0StateTracker.resolveFrom(clockDrawParams.builder, clockDrawParams.offscreen1StateTracker, "offscreen");
-            clockDrawParams.offscreen0StateTracker.setDebugName("Crystal Refract Offscreen Frontface");
-            this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
-                clockDrawParams.offscreen0StateTracker.getInstList(), true,
-                scratchMtx, block.refractionRGBA, block.viewDotScale,
-                block.refraction, block.texScrollStep, 0xff, block.stScroll, [0,0,0,0]);
+            } else {
 
+                clockDrawParams.onscreenStateTracker.setDebugName("Crystal Refract Onscreen Frontface");
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.onscreenStateTracker.getInstList(), true,
+                    scratchMtx, block.refractionRGBA, block.viewDotScale,
+                    block.refraction, block.texScrollStep, 0, block.stScroll, [0,0,0,0]);
+
+                clockDrawParams.offscreen0StateTracker.setDebugName("Crystal Refract Offscreen Frontface");
+                this.biosScene.clockCrystalGeometry.drawRefractive(this.biosScene,
+                    clockDrawParams.offscreen0StateTracker.getInstList(), true,
+                    scratchMtx, block.refractionRGBA, block.viewDotScale,
+                    block.refraction, block.texScrollStep, 0xff, block.stScroll, [0,0,0,0]);
+
+            }
         }
     }
 
@@ -1316,7 +1375,7 @@ export class ClockModule extends BIOSModule<StableState> {
         };
 
         const withCrystals = this.drawStableState.crystalStates[0].crystalLengthScale > 0.05;
-        if (withCrystals && this.drawStableState.orbInterpState === OrbInterpState.Idle)
+        if (withCrystals)
             this.drawBG(clockDrawParams);
 
         this.updateRenderObjects(params.viewerInput.camera.viewMatrix);

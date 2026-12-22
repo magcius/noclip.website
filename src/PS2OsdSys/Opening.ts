@@ -16,6 +16,7 @@ import {ResourceID} from "./ResourceIDs";
 import {ClockModule} from "./Clock";
 import {NUM_WARNING_FLARES} from "./Render/WarningVertexColorFlares";
 import {NUM_WARNING_FOGS} from "./Render/WarningFog";
+import {IS_DEVELOPMENT} from "../BuildVersion";
 
 const scratchVec: vec3 = vec3.create();
 const halfVec: vec3 = vec3.fromValues(0.5, 0.5, 0.5);
@@ -642,7 +643,8 @@ export class OpeningModule extends BIOSModule<StableState> {
 
         if (this.tickStableState.cameraPosition[2] > CAMERA_Z_STATE_THRESHOLDS[this.animationProcessingState]) {
             this.animationProcessingState += 1;
-            console.log(`State ${this.animationProcessingState} at position ${this.tickStableState.cameraPosition[2]} time ${this.frameCounter / 60}`);
+            if (IS_DEVELOPMENT)
+                console.log(`State ${this.animationProcessingState} at position ${this.tickStableState.cameraPosition[2]} time ${this.frameCounter / 60}`);
         }
 
         let wantsNextSceneState;
