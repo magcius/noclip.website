@@ -70,16 +70,6 @@ function interpolateClockCrystalStableState(out: ClockCrystalStableState, a: Clo
     vec4.lerp(out.flowRGBA, a.flowRGBA, b.flowRGBA, alpha);
 }
 
-const DEBUG_COLOR_TABLE: vec4[] = [
-    [0x80, 0x0, 0x0, 0x80],
-    [0x80, 0x40, 0x0, 0x80],
-    [0x80, 0x80, 0x0, 0x80],
-    [0x0, 0x80, 0x0, 0x80],
-    [0x0, 0x80, 0x80, 0x80],
-    [0x0, 0x0, 0x80, 0x80],
-    [0x80, 0x0, 0x80, 0x80],
-];
-
 /**
  * Any animated variables directly used in drawing should be kept here
  * and linear interpolated with the previous to resolve the stable tick results

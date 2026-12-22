@@ -199,14 +199,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
             wrapT: GfxWrapMode.Clamp,
         });
 
-        const playerSimulationParams: PlayerSimulationParams = {
-            numGames: 5,
-            numSessions: 20000,
-            gameSlotAllocationSeed: 100,
-            favoriteDistributionSeed: 1234,
-            gameSelectionSeed: 5678,
-        };
-        this.mcHistory = simulatePlayer(playerSimulationParams);
+        this.buildMcHistory();
 
         this.initScene(false);
     }
@@ -332,10 +325,15 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     favoriteDistributionSeedWidget: UI.TextField;
     gameSelectionSeedWidget: UI.TextField;
 
-    private refreshPlayerSimulationParams() {
+    private buildMcHistory() {
         this.mcHistory = simulatePlayer(this.playerSimulationParams);
+    }
+
+    private refreshMcHistory(stateChanged: boolean) {
+        this.buildMcHistory();
         this.activeModule.onMcHistoryRefreshed();
-        this.onstatechanged();
+        if (stateChanged)
+            this.onstatechanged();
     }
 
     private setWantsFreeCam(v: boolean) {
@@ -394,8 +392,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.gameSlotAllocationSeedWidget.setValue(`${this.playerSimulationParams.gameSlotAllocationSeed}`);
         this.favoriteDistributionSeedWidget.setValue(`${this.playerSimulationParams.favoriteDistributionSeed}`);
         this.gameSelectionSeedWidget.setValue(`${this.playerSimulationParams.gameSelectionSeed}`);
-        this.mcHistory = simulatePlayer(this.playerSimulationParams);
-        this.activeModule.onMcHistoryRefreshed();
+        this.refreshMcHistory(false);
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {
@@ -491,7 +488,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.numGamesWidget = new LabelSlider("Num Games", this.playerSimulationParams.numGames, 0, 21);
         this.numGamesWidget.onvaluepub = (value: number) => {
             this.playerSimulationParams.numGames = clamp(value >> 0, 0, 21);
-            this.refreshPlayerSimulationParams();
+            this.refreshMcHistory(true);
         };
         renderSettingsPanel.contents.appendChild(this.numGamesWidget.elem);
 
@@ -513,7 +510,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.gameSlotAllocationSeedWidget.setValue(`${this.playerSimulationParams.gameSlotAllocationSeed}`);
         this.gameSlotAllocationSeedWidget.textarea.oninput = () => {
             this.playerSimulationParams.gameSlotAllocationSeed = parseInt(this.gameSlotAllocationSeedWidget.getValue());
-            this.refreshPlayerSimulationParams();
+            this.refreshMcHistory(true);
         };
         gridDiv.appendChild(this.gameSlotAllocationSeedWidget.elem);
 
@@ -522,7 +519,7 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.favoriteDistributionSeedWidget.setValue(`${this.playerSimulationParams.favoriteDistributionSeed}`);
         this.favoriteDistributionSeedWidget.textarea.oninput = () => {
             this.playerSimulationParams.favoriteDistributionSeed = parseInt(this.favoriteDistributionSeedWidget.getValue());
-            this.refreshPlayerSimulationParams();
+            this.refreshMcHistory(true);
         };
         gridDiv.appendChild(this.favoriteDistributionSeedWidget.elem);
 
@@ -531,14 +528,14 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         this.gameSelectionSeedWidget.setValue(`${this.playerSimulationParams.gameSelectionSeed}`);
         this.gameSelectionSeedWidget.textarea.oninput = () => {
             this.playerSimulationParams.gameSelectionSeed = parseInt(this.gameSelectionSeedWidget.getValue());
-            this.refreshPlayerSimulationParams();
+            this.refreshMcHistory(true);
         };
         gridDiv.appendChild(this.gameSelectionSeedWidget.elem);
 
         this.numSessionsWidget = new LabelSliderLog("Num Sessions", this.playerSimulationParams.numSessions, 15000);
         this.numSessionsWidget.onvaluepub = (value: number) => {
             this.playerSimulationParams.numSessions = value;
-            this.refreshPlayerSimulationParams();
+            this.refreshMcHistory(true);
         };
         renderSettingsPanel.contents.appendChild(this.numSessionsWidget.elem);
 
@@ -600,7 +597,7 @@ class OsdSysSceneDesc implements SceneDesc {
     }
 
     public async createScene(device: GfxDevice, sceneContext: SceneContext): Promise<SceneGfx> {
-        const biosBuffer = await sceneContext.dataFetcher.fetchData("PS2OsdSys/bios.bin");
+        const biosBuffer = await sceneContext.dataFetcher.fetchData("https://cirrusneptune.github.io/noclip-data/PS2OsdSys/bios.bin");
         return new BIOSScene(sceneContext, new BIOSROM(biosBuffer, sceneContext.device), this.scene);
     }
 }

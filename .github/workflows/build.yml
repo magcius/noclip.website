@@ -2,9 +2,15 @@ name: Build and deploy
 
 on:
   push:
+    branches:
+      - osdsys
     paths-ignore:
       - '**.md'
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -42,12 +48,6 @@ jobs:
       run: pnpm run build
 
     - name: Deploy
-      if: github.ref == 'refs/heads/main'
-      uses: burnett01/rsync-deployments@9.0.2
+      uses: JamesIves/github-pages-deploy-action@v4
       with:
-        switches: -va --delete-after --exclude=data/ --exclude=priv/ --exclude=.well-known/
-        path: dist/
-        remote_path: noclip.website/
-        remote_host: iad1-shared-e1-29.dreamhost.com
-        remote_user: gznoclip
-        remote_key: ${{ secrets.DEPLOY_KEY }}
+        folder: dist
