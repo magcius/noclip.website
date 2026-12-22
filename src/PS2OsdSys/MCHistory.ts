@@ -103,6 +103,8 @@ export function simulatePlayer(params: PlayerSimulationParams): MCHistoryEntry[]
 
     // We just clamp the collection at 21. The real BIOS has additional eviction logic.
     const numGames = clamp(params.numGames, 0, NUM_HISTORY_SLOTS);
+    if (numGames === 0)
+        return result;
 
     // First build a random mapping of games to history slots.
     // In the real BIOS this happens on the game's first launch.

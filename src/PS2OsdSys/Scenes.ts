@@ -41,6 +41,7 @@ import WarningVertexColorFlaresGeometry from "./Render/WarningVertexColorFlares"
 import WarningTextureFlaresGeometry from "./Render/WarningTextureFlares";
 import WarningFogGeometry from "./Render/WarningFog";
 import {BinConsts} from "./BinConsts";
+import {clamp} from "../MathHelpers";
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,
@@ -57,6 +58,57 @@ enum OsdSysScene {
     OpeningOnly,
     ErrorOnly,
     ClockOnly
+}
+
+class LabelSlider extends UI.Slider {
+    private baseLabel: string;
+    public onvaluepub: ((value: number) => void) | null = null;
+
+    constructor(label: string, value: number, min?: number, max?: number) {
+        super(`${label} (${value >> 0})`, undefined, min, max);
+        this.baseLabel = label;
+        this.setValue(value, false);
+        this.onvalue = this.onValueInternal.bind(this);
+    }
+
+    private onValueInternal(value: number) {
+        if (this.onvaluepub !== null)
+            this.onvaluepub(value);
+        this.setLabel(`${this.baseLabel} (${value >> 0})`)
+    }
+
+    override setValue(v: number, triggerCallback: boolean = false) {
+        super.setValue(v, triggerCallback);
+        this.setLabel(`${this.baseLabel} (${v >> 0})`)
+    }
+}
+
+class LabelSliderLog extends UI.Slider {
+    private baseLabel: string;
+    private max: number;
+    public onvaluepub: ((value: number) => void) | null = null;
+
+    constructor(label: string, value: number, max: number) {
+        super(`${label} (${value >> 0})`, undefined, 0, max);
+        this.max = max;
+        this.baseLabel = label;
+        const virtualValue = (Math.pow(Math.max(0, value >> 0) / max, 1 / 3) * max) >> 0;
+        this.setValue(virtualValue, false);
+        this.onvalue = this.onValueInternal.bind(this);
+    }
+
+    private onValueInternal(value: number) {
+        const realValue = (Math.pow(Math.max(0, value >> 0) / this.max, 3) * this.max) >> 0;
+        if (this.onvaluepub !== null)
+            this.onvaluepub(realValue);
+        this.setLabel(`${this.baseLabel} (${realValue >> 0})`)
+    }
+
+    override setValue(v: number, triggerCallback: boolean = false) {
+        const virtualValue = (Math.pow(Math.max(0, v >> 0) / this.max, 1 / 3) * this.max) >> 0;
+        super.setValue(virtualValue, triggerCallback);
+        this.setLabel(`${this.baseLabel} (${v >> 0})`)
+    }
 }
 
 class BIOSScene implements SceneGfx, IBIOSScene {
@@ -257,6 +309,25 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     wantsRestartScene: boolean = false;
     wantsNextSceneState: boolean = false;
 
+    playerSimulationParams: PlayerSimulationParams = {
+        numGames: 5,
+        numSessions: 20000,
+        gameSlotAllocationSeed: 100,
+        favoriteDistributionSeed: 1234,
+        gameSelectionSeed: 5678,
+    };
+    numGamesWidget: LabelSlider;
+    numSessionsWidget: LabelSliderLog;
+    gameSlotAllocationSeedWidget: UI.TextField;
+    favoriteDistributionSeedWidget: UI.TextField;
+    gameSelectionSeedWidget: UI.TextField;
+
+    private refreshPlayerSimulationParams() {
+        this.mcHistory = simulatePlayer(this.playerSimulationParams);
+        this.activeModule.onMcHistoryRefreshed();
+        this.onstatechanged();
+    }
+
     private setWantsFreeCam(v: boolean) {
         this.wantsFreeCam = v;
         if (this.wantsFreeCamWidget)
@@ -272,6 +343,15 @@ class BIOSScene implements SceneGfx, IBIOSScene {
     public serializeSaveState(dst: ArrayBuffer, offs: number): number {
         const view = new DataView(dst);
         view.setUint8(offs++, this.wantsShowClockCrystals ? 1 : 0);
+        view.setUint8(offs++, this.playerSimulationParams.numGames);
+        view.setUint32(offs, this.playerSimulationParams.numSessions);
+        offs += 4;
+        view.setUint32(offs, this.playerSimulationParams.gameSlotAllocationSeed);
+        offs += 4;
+        view.setUint32(offs, this.playerSimulationParams.favoriteDistributionSeed);
+        offs += 4;
+        view.setUint32(offs, this.playerSimulationParams.gameSelectionSeed);
+        offs += 4;
         return offs;
     }
 
@@ -280,7 +360,32 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         let offs = 0;
         if (offs < view.byteLength)
             this.wantsShowClockCrystals = !!view.getUint8(offs++);
+        if (offs < view.byteLength)
+            this.playerSimulationParams.numGames = clamp(view.getUint8(offs++), 0, 21);
+        if ((offs + 3) < view.byteLength) {
+            this.playerSimulationParams.numSessions = view.getUint32(offs);
+            offs += 4;
+        }
+        if ((offs + 3) < view.byteLength) {
+            this.playerSimulationParams.gameSlotAllocationSeed = view.getUint32(offs);
+            offs += 4;
+        }
+        if ((offs + 3) < view.byteLength) {
+            this.playerSimulationParams.favoriteDistributionSeed = view.getUint32(offs);
+            offs += 4;
+        }
+        if ((offs + 3) < view.byteLength) {
+            this.playerSimulationParams.gameSelectionSeed = view.getUint32(offs);
+            offs += 4;
+        }
         this.wantsShowClockCrystalsWidget.setChecked(this.wantsShowClockCrystals);
+        this.numGamesWidget.setValue(this.playerSimulationParams.numGames);
+        this.numSessionsWidget.setValue(this.playerSimulationParams.numSessions);
+        this.gameSlotAllocationSeedWidget.setValue(`${this.playerSimulationParams.gameSlotAllocationSeed}`);
+        this.favoriteDistributionSeedWidget.setValue(`${this.playerSimulationParams.favoriteDistributionSeed}`);
+        this.gameSelectionSeedWidget.setValue(`${this.playerSimulationParams.gameSelectionSeed}`);
+        this.mcHistory = simulatePlayer(this.playerSimulationParams);
+        this.activeModule.onMcHistoryRefreshed();
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {
@@ -372,6 +477,60 @@ class BIOSScene implements SceneGfx, IBIOSScene {
         if (this.freeCamOnly)
             this.wantsFreeCamWidget.elem.style.display = "none";
         renderSettingsPanel.contents.appendChild(this.wantsFreeCamWidget.elem);
+
+        this.numGamesWidget = new LabelSlider("Num Games", this.playerSimulationParams.numGames, 0, 21);
+        this.numGamesWidget.onvaluepub = (value: number) => {
+            this.playerSimulationParams.numGames = clamp(value >> 0, 0, 21);
+            this.refreshPlayerSimulationParams();
+        };
+        renderSettingsPanel.contents.appendChild(this.numGamesWidget.elem);
+
+        let gridDiv = document.createElement('div');
+        gridDiv.style.display = "grid";
+        gridDiv.style.gridTemplateColumns = "1fr 1fr";
+        renderSettingsPanel.contents.appendChild(gridDiv);
+
+        const makeLabel = (text: string) => {
+            let l1 = document.createElement('div');
+            l1.style.userSelect = 'none';
+            l1.style.fontWeight = 'bold';
+            l1.textContent = text;
+            return l1;
+        };
+
+        gridDiv.appendChild(makeLabel("Slot Allocation Seed"));
+        this.gameSlotAllocationSeedWidget = new UI.TextField();
+        this.gameSlotAllocationSeedWidget.setValue(`${this.playerSimulationParams.gameSlotAllocationSeed}`);
+        this.gameSlotAllocationSeedWidget.textarea.oninput = () => {
+            this.playerSimulationParams.gameSlotAllocationSeed = parseInt(this.gameSlotAllocationSeedWidget.getValue());
+            this.refreshPlayerSimulationParams();
+        };
+        gridDiv.appendChild(this.gameSlotAllocationSeedWidget.elem);
+
+        gridDiv.appendChild(makeLabel("Fav Distribution Seed"));
+        this.favoriteDistributionSeedWidget = new UI.TextField();
+        this.favoriteDistributionSeedWidget.setValue(`${this.playerSimulationParams.favoriteDistributionSeed}`);
+        this.favoriteDistributionSeedWidget.textarea.oninput = () => {
+            this.playerSimulationParams.favoriteDistributionSeed = parseInt(this.favoriteDistributionSeedWidget.getValue());
+            this.refreshPlayerSimulationParams();
+        };
+        gridDiv.appendChild(this.favoriteDistributionSeedWidget.elem);
+
+        gridDiv.appendChild(makeLabel("Selection Seed"));
+        this.gameSelectionSeedWidget = new UI.TextField();
+        this.gameSelectionSeedWidget.setValue(`${this.playerSimulationParams.gameSelectionSeed}`);
+        this.gameSelectionSeedWidget.textarea.oninput = () => {
+            this.playerSimulationParams.gameSelectionSeed = parseInt(this.gameSelectionSeedWidget.getValue());
+            this.refreshPlayerSimulationParams();
+        };
+        gridDiv.appendChild(this.gameSelectionSeedWidget.elem);
+
+        this.numSessionsWidget = new LabelSliderLog("Num Sessions", this.playerSimulationParams.numSessions, 15000);
+        this.numSessionsWidget.onvaluepub = (value: number) => {
+            this.playerSimulationParams.numSessions = value;
+            this.refreshPlayerSimulationParams();
+        };
+        renderSettingsPanel.contents.appendChild(this.numSessionsWidget.elem);
 
         this.wantsShowClockCrystalsWidget = new UI.Checkbox("Show Clock Crystals (V)", false);
         this.wantsShowClockCrystalsWidget.onchanged = () => {

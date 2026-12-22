@@ -27,8 +27,8 @@ function extractCompressedBin(osdsysBin: ArrayBufferSlice): ArrayBufferSlice {
 interface BinSymbol<Common, UInt8, UInt16, UInt32, Float32> {
     TOWER_GRID_BASE_TRANSLATIONS: Common & Float32;
     TOWER_GRID_COORDINATE_ALLOCATION_TABLE: Common & UInt32;
-    BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1: Common & Float32;
-    BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2: Common & Float32;
+    BASE_TOWER_VERTEX_Z_HEIGHTS: Common & Float32;
+    BASE_TOWER_VERTEX_Z_OFFSETS: Common & Float32;
     FLARE_COLORS: Common & Float32;
     OPENING_CUBE_BASE_TRANSLATIONS: Common & Float32;
     WARNING_CUBE_BASE_TRANSLATIONS: Common & Float32;
@@ -44,8 +44,8 @@ interface BinSymbol<Common, UInt8, UInt16, UInt32, Float32> {
 const COMMON_SYMBOL_INFO: BinSymbol<CommonInfo, CommonInfoClazz<Uint8Array>, CommonInfoClazz<Uint16Array>, CommonInfoClazz<Uint32Array>, CommonInfoClazz<Float32Array>> = {
     TOWER_GRID_BASE_TRANSLATIONS: { clazz: Float32Array, length: 14 * 9 * 4 },
     TOWER_GRID_COORDINATE_ALLOCATION_TABLE: { clazz: Uint32Array, length: 21 * 6 * 2 },
-    BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1: { clazz: Float32Array, length: 14 },
-    BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2: { clazz: Float32Array, length: 14 },
+    BASE_TOWER_VERTEX_Z_HEIGHTS: { clazz: Float32Array, length: 14 },
+    BASE_TOWER_VERTEX_Z_OFFSETS: { clazz: Float32Array, length: 14 },
     FLARE_COLORS: { clazz: Float32Array, length: 4 * 4 },
     OPENING_CUBE_BASE_TRANSLATIONS: { clazz: Float32Array, length: 5 * 4 },
     WARNING_CUBE_BASE_TRANSLATIONS: { clazz: Float32Array, length: 5 * 4 },
@@ -64,8 +64,8 @@ const VERSIONED_SYMBOL_INFOS: { [key: string]: VersionedInfo } = {
         symbolOffsets: {
             TOWER_GRID_BASE_TRANSLATIONS: 0x895f0,
             TOWER_GRID_COORDINATE_ALLOCATION_TABLE: 0x891e0,
-            BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1: 0x89e98,
-            BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2: 0x89e60,
+            BASE_TOWER_VERTEX_Z_HEIGHTS: 0x89e98,
+            BASE_TOWER_VERTEX_Z_OFFSETS: 0x89e60,
             FLARE_COLORS: 0x89080,
             OPENING_CUBE_BASE_TRANSLATIONS: 0x89190,
             WARNING_CUBE_BASE_TRANSLATIONS: 0x89ed0,

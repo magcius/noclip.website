@@ -168,21 +168,26 @@ export class OpeningModule extends BIOSModule<StableState> {
     }
 
     private towerGridTranslations: vec3[] = nArray(NUM_TOWERS, vec3.create);
-    private towerGridZDisplacements1: number[] = nArray(NUM_TOWERS, () => { return 0.0; });
-    private towerGridZDisplacements2: number[] = nArray(NUM_TOWERS, () => { return 0.0; });
+    private towerGridZHeights: number[] = nArray(NUM_TOWERS, () => { return 0.0; });
+    private towerGridZOffsets: number[] = nArray(NUM_TOWERS, () => { return 0.0; });
     private towerGridZScales: number[] = nArray(NUM_TOWERS, () => { return 0.0; });
     private towerGridZDisplacedColorMultiplier: number[] = nArray(NUM_TOWERS, () => { return 0.0; });
     private towerEnabled: boolean[] = nArray(NUM_TOWERS, () => { return false; });
     private towerColorMultipliersBase: number[] = nArray(20 * 20, () => { return 0.0; });
 
     private openingInitTowersFog() {
+        this.openingInitTowerMetrics();
+        this.openingInitTowerColorMultipliers();
+    }
+
+    private openingInitTowerMetrics() {
         for (let i = 0; i < NUM_TOWERS; ++i) {
             this.towerEnabled[i] = false;
         }
 
         const TOWER_GRID_COORDINATE_ALLOCATION_TABLE = this.biosScene.binConsts.TOWER_GRID_COORDINATE_ALLOCATION_TABLE;
-        const BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1 = this.biosScene.binConsts.BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1;
-        const BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2 = this.biosScene.binConsts.BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2;
+        const BASE_TOWER_VERTEX_Z_HEIGHTS = this.biosScene.binConsts.BASE_TOWER_VERTEX_Z_HEIGHTS;
+        const BASE_TOWER_VERTEX_Z_OFFSETS = this.biosScene.binConsts.BASE_TOWER_VERTEX_Z_OFFSETS;
         for (let historyIdx = 0; historyIdx < NUM_HISTORY_SLOTS; ++historyIdx) {
             const history = this.biosScene.mcHistory[historyIdx];
             if (!history.allocated) {
@@ -196,17 +201,17 @@ export class OpeningModule extends BIOSModule<StableState> {
                 const towerIdx = x * TOWER_GRID_HEIGHT + y;
                 if (history.lastSetProgressBit === histTowerIdx) {
                     if (history.launchCount < 14) {
-                        this.towerGridZDisplacements1[towerIdx] = BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1[history.launchCount];
-                        this.towerGridZDisplacements2[towerIdx] = BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2[history.launchCount];
+                        this.towerGridZHeights[towerIdx] = BASE_TOWER_VERTEX_Z_HEIGHTS[history.launchCount];
+                        this.towerGridZOffsets[towerIdx] = BASE_TOWER_VERTEX_Z_OFFSETS[history.launchCount];
                     } else {
                         const modLaunchCount = (history.launchCount - 14) % 10 + 4;
-                        this.towerGridZDisplacements1[towerIdx] = BASE_TOWER_VERTEX_Z_DISPLACEMENTS_1[modLaunchCount];
-                        this.towerGridZDisplacements2[towerIdx] = BASE_TOWER_VERTEX_Z_DISPLACEMENTS_2[modLaunchCount];
+                        this.towerGridZHeights[towerIdx] = BASE_TOWER_VERTEX_Z_HEIGHTS[modLaunchCount];
+                        this.towerGridZOffsets[towerIdx] = BASE_TOWER_VERTEX_Z_OFFSETS[modLaunchCount];
                     }
                     this.towerEnabled[towerIdx] = true;
                 } else if ((history.randomProgressBits >>> histTowerIdx) & 1) {
-                    this.towerGridZDisplacements1[towerIdx] = 1.0;
-                    this.towerGridZDisplacements2[towerIdx] = 1.0;
+                    this.towerGridZHeights[towerIdx] = 1.0;
+                    this.towerGridZOffsets[towerIdx] = 1.0;
                     this.towerEnabled[towerIdx] = true;
                 }
             }
@@ -227,21 +232,19 @@ export class OpeningModule extends BIOSModule<StableState> {
             for (let y = 0; y < TOWER_GRID_HEIGHT; ++y) {
                 const towerIdx = x * TOWER_GRID_HEIGHT + y;
                 const translation = this.towerGridTranslations[towerIdx];
-                const zDisplacement1 = this.towerGridZDisplacements1[towerIdx];
-                const zDisplacement2 = this.towerGridZDisplacements2[towerIdx];
-                const zDisplacementFinal = Math.max(3, zDisplacement1 * 30);
-                translation[2] += zDisplacement2 * 30 - zDisplacementFinal;
-                this.towerGridZScales[towerIdx] = zDisplacementFinal / 30;
-                if (zDisplacement2 >= 1.0) {
-                    this.towerGridZDisplacements2[towerIdx] = 1.0;
+                const zHeight = this.towerGridZHeights[towerIdx];
+                const zOffset = this.towerGridZOffsets[towerIdx];
+                const zHeightFinal = Math.max(3, zHeight * 30);
+                translation[2] += zOffset * 30 - zHeightFinal;
+                this.towerGridZScales[towerIdx] = zHeightFinal / 30;
+                if (zOffset >= 1.0) {
+                    this.towerGridZOffsets[towerIdx] = 1.0;
                     this.towerGridZDisplacedColorMultiplier[towerIdx] = 0;
                 } else {
-                    this.towerGridZDisplacedColorMultiplier[towerIdx] = ((1.0 - zDisplacement2) * 128) >>> 0;
+                    this.towerGridZDisplacedColorMultiplier[towerIdx] = ((1.0 - zOffset) * 128) >>> 0;
                 }
             }
         }
-
-        this.openingInitTowerColorMultipliers();
     }
 
     private openingInitTowerColorMultipliers() {
@@ -294,8 +297,8 @@ export class OpeningModule extends BIOSModule<StableState> {
                 const yPlus7 = y + 7;
 
                 const iVar1 = (xPlus3 + yPlus6) * xPlus3 / yPlus7;
-                let yaw = (iVar1 - ((iVar1 + 3) >> 2 << 2)) * Math.PI / 2;
-                if (this.towerGridZDisplacements2[towerIdx] !== 1.0) {
+                let yaw = (((iVar1 - ((iVar1 + 3) >> 2 << 2))) >> 0) * Math.PI / 2;
+                if (this.towerGridZOffsets[towerIdx] !== 1.0) {
                     yaw += animYaw;
                 }
 
@@ -986,6 +989,10 @@ export class OpeningModule extends BIOSModule<StableState> {
         } else if (this.overallOpeningState === OverallOpeningState.WarningScreen) {
             this.biosScene.osdSnd!.startSeq(assertExists(this.biosScene.sequenceStates.get(ResourceID.SNDWARNS)));
         }
+    }
+
+    public override onMcHistoryRefreshed() {
+        this.openingInitTowerMetrics();
     }
 
     constructor(biosScene: IBIOSScene, openingState: OverallOpeningState, public toError: boolean = false) {

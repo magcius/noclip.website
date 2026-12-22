@@ -110,7 +110,7 @@ void main() {
     SampleCenter.y = 1.0 - SampleCenter.y;
 #endif
     vec3 SceneColor = texture(SAMPLER_2D(u_SceneTexture), SampleCenter).rgb;
-    vec3 ModulatedColor = SceneColor * (u_CubeColors.rgb + v_CameraNormalDot * 32.0) * SceneFix / 128.0 / 128.0;
+    vec3 ModulatedColor = SceneColor * clamp((u_CubeColors.rgb + v_CameraNormalDot * 32.0) * SceneFix / 128.0 / 128.0, vec3(0.0), vec3(1.0));
 
     // TODO: review modulation uniforms
     vec3 Ref = texture(SAMPLER_2D(u_RefTexture), v_RefTexCoord).rgb;

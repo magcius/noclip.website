@@ -82,6 +82,8 @@ export abstract class BIOSModule<StableStateType> {
 
     public onOsdSndReady() {}
 
+    public onMcHistoryRefreshed() {}
+
     protected constructor(protected biosScene: IBIOSScene, private stableStateOps: StableStateOps<StableStateType>, public readonly defaultFovY: number) {
         this.tickStableState = stableStateOps.makeStableState();
         this.prevStableState = stableStateOps.makeStableState();
