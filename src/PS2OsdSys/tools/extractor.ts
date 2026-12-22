@@ -19,7 +19,7 @@ const COPY_RESOURCES: string[] = [
     "OSDSYS",
     "TEXIMAGE"
 ];
-const INCLUDE_SNDIMAGE = false;
+const INCLUDE_SNDIMAGE = true;
 if (INCLUDE_SNDIMAGE)
     COPY_RESOURCES.push("SNDIMAGE");
 

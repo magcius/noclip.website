@@ -1,7 +1,7 @@
 import BaseDSP from "./BaseDSP";
 import { assert, assertExists, nArray } from "../../util";
 import { IS_DEVELOPMENT } from "../../BuildVersion";
-import {SceneAudioContext} from "../../viewer";
+import {SceneAudioContext} from "../Scenes";
 import {clamp, lerp} from "../../MathHelpers";
 
 /**

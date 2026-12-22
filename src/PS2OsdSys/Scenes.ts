@@ -9,8 +9,8 @@ import {GfxDevice, GfxMipFilterMode, GfxSampler, GfxTexFilterMode, GfxWrapMode} 
 import {GfxrAttachmentSlot} from "../gfx/render/GfxRenderGraph";
 import {GfxRenderHelper} from "../gfx/render/GfxRenderHelper";
 import {GfxRenderInst} from "../gfx/render/GfxRenderInstManager";
-import {SceneAudioDesc, SceneContext, SceneDesc, SceneGroup} from "../SceneBase";
-import {SceneAudioContext, SceneGfx, ViewerRenderInput} from "../viewer";
+import {SceneContext, SceneDesc, SceneGroup} from "../SceneBase";
+import {SceneGfx, ViewerRenderInput} from "../viewer";
 import * as UI from "../ui";
 import {FakeTextureHolder} from "../TextureHolder";
 import {BIOSROM} from "./BIOSROM";
@@ -42,6 +42,16 @@ import WarningTextureFlaresGeometry from "./Render/WarningTextureFlares";
 import WarningFogGeometry from "./Render/WarningFog";
 import {BinConsts} from "./BinConsts";
 import {clamp} from "../MathHelpers";
+
+export interface SceneAudioContext {
+    audioContext: AudioContext;
+    mainGainNode: GainNode;
+}
+
+export interface SceneAudioDesc {
+    initiallyPausedIfNotUserActivated: boolean;
+    playPauseAudioContextWithScene: boolean;
+}
 
 export const noclipSpaceFromOsdSysSpace = mat4.fromValues(
     -1, 0,  0, 0,

@@ -1,5 +1,5 @@
 import {assertExists} from "../../util";
-import {SceneAudioContext} from "../../viewer";
+import {SceneAudioContext} from "../Scenes";
 
 /**
  * Provides a common foundation for emulating DSPs.

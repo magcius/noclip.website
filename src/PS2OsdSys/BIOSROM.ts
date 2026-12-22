@@ -1,6 +1,6 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import {assertExists} from "../util";
-import { HD, parseHD, SQ, parseSQ } from "./OsdSnd/OsdSnd";
+import {HD, parseHD, SQ, parseSQ} from "./OsdSnd/OsdSnd";
 import {
     buildTEXCCRYS, buildTEXCORB,
     buildTEXOBLPC,

@@ -2,8 +2,8 @@ import {SPU2, SpuRateMode, SpuVoiceAttr} from "./SPU2";
 import ArrayBufferSlice from "../../ArrayBufferSlice";
 import {assert, assertExists, nArray} from "../../util";
 import {clamp} from "../../MathHelpers";
-import { IS_DEVELOPMENT } from "../../BuildVersion.js";
-import {SceneAudioContext} from "../../viewer";
+import {IS_DEVELOPMENT} from "../../BuildVersion.js";
+import {SceneAudioContext} from "../Scenes";
 
 interface HDTone {
     noteMin: number;
