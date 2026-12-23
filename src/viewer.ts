@@ -12,7 +12,8 @@ import { AntialiasingMode } from './gfx/helpers/RenderGraphHelpers.js';
 import { WebXRContext, WebXRInputManager } from './WebXR.js';
 import { IS_DEVELOPMENT } from './BuildVersion.js';
 import { GlobalSaveManager } from './SaveManager.js';
-import { mat4 } from 'gl-matrix';
+import { mat4, type ReadonlyVec3 } from 'gl-matrix';
+import { Vec3UnitY } from './MathHelpers.js';
 import ArrayBufferSlice from './ArrayBufferSlice.js';
 
 export interface ViewerUpdateInfo {
@@ -47,6 +48,8 @@ export interface ViewerRenderInput {
 }
 
 export interface SceneGfx {
+    /** Unit vector used as vertical for free-camera movement. */
+    readonly worldUp?: ReadonlyVec3;
     textureHolder?: UI.TextureListHolder;
     createPanels?(): UI.Panel[];
     createCameraController?(): CameraController;
@@ -279,6 +282,7 @@ export class Viewer {
 
     public setScene(scene: SceneGfx | null): void {
         this.scene = scene;
+        this.camera.worldUp = scene?.worldUp ?? Vec3UnitY;
         this.cameraController = null;
     }
 

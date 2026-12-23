@@ -87,6 +87,7 @@ import * as Scenes_MarioKart8Deluxe from './MarioKart8Deluxe/Scenes.js';
 import * as Scenes_JetSetRadio from './JetSetRadio/Scenes.js';
 import * as Scenes_Halo1 from './Halo1/scenes.js';
 import * as Scenes_WorldOfWarcraft from './WorldOfWarcraft/scenes.js';
+import * as Scenes_ExtremeG from './ExtremeG/Scenes.js';
 import * as Scenes_Glover from './Glover/scenes.js';
 import * as Scenes_HalfLife from './GoldSrc/Scenes_HalfLife.js';
 import * as Scenes_CounterStrike from './GoldSrc/Scenes_CounterStrike.js';
@@ -190,6 +191,8 @@ const sceneGroups: (string | SceneGroup)[] = [
     Scenes_BanjoTooie.sceneGroup,
     Scenes_BeetleAdventureRacing.sceneGroup,
     Scenes_DiddyKongRacing.sceneGroup,
+    Scenes_ExtremeG.sceneGroup,
+    Scenes_ExtremeG.sceneGroupXG2,
     Scenes_Glover.sceneGroup,
     Scenes_MarioKart64.sceneGroup,
     Scenes_PaperMario64.sceneGroup,
