@@ -1,5 +1,6 @@
 
 import defaultSaveStateData from './DefaultSaveStates.json';
+import { SaveState, SaveStateSerializer } from './SaveState.js';
 
 export type SettingCallback = (saveManager: SaveManager, key: string) => void;
 
@@ -21,6 +22,7 @@ interface SettingListener {
 
 export class SaveManager {
     private settingListeners: SettingListener[] = [];
+    private defaults: SaveStateMap = { ...defaultSaveStateData };
 
     constructor() {
         this.cleanOldKeys();
@@ -72,6 +74,10 @@ export class SaveManager {
         return `SaveState_${sceneDescId}/${slotIndex}`;
     }
 
+    public setDefaultCamera(sceneDescId: string, slot: number, state: SaveState): void {
+        this.defaults[this.getSaveStateSlotKey(sceneDescId, slot)] = new SaveStateSerializer().serializeSaveState(state);
+    }
+
     public getCurrentSceneDescId(): string | null {
         return window.sessionStorage.getItem('CurrentSceneDescId') || null;
     }
@@ -102,7 +108,7 @@ export class SaveManager {
             return key in window.sessionStorage;
 
         if (location === SaveStateLocation.Defaults)
-            return key in defaultSaveStateData;
+            return key in this.defaults;
 
         return false;
     }
@@ -114,8 +120,8 @@ export class SaveManager {
         if (location === SaveStateLocation.SessionStorage)
             return window.sessionStorage.getItem(key);
 
-        if (location === SaveStateLocation.Defaults && key in defaultSaveStateData)
-            return (defaultSaveStateData as SaveStateMap)[key] || null;
+        if (location === SaveStateLocation.Defaults && key in this.defaults)
+            return this.defaults[key] || null;
 
         return null;
     }
@@ -133,7 +139,7 @@ export class SaveManager {
             return state;
 
         // Look up in default save state data.
-        state = (defaultSaveStateData as SaveStateMap)[key];
+        state = this.defaults[key];
         if (state)
             return state;
 

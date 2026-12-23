@@ -12,7 +12,7 @@ import { AntialiasingMode } from './gfx/helpers/RenderGraphHelpers.js';
 import { WebXRContext, WebXRInputManager } from './WebXR.js';
 import { IS_DEVELOPMENT } from './BuildVersion.js';
 import { GlobalSaveManager } from './SaveManager.js';
-import { mat4 } from 'gl-matrix';
+import { mat4, ReadonlyMat4 } from 'gl-matrix';
 import ArrayBufferSlice from './ArrayBufferSlice.js';
 
 export interface ViewerUpdateInfo {
@@ -52,6 +52,7 @@ export interface SceneGfx {
     createCameraController?(): CameraController;
     adjustCameraController?(c: CameraController): void;
     getDefaultWorldMatrix?(dst: mat4): void;
+    convertSaveStateCamera?(dst: mat4, src: ReadonlyMat4, direction: 'load' | 'save'): void;
     serializeSaveState?(dst: ArrayBuffer, offs: number): number;
     deserializeSaveState?(src: ArrayBufferSlice): void;
     onstatechanged?: () => void;
