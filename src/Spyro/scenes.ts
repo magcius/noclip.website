@@ -1,90 +1,101 @@
-import { SceneContext, SceneDesc, SceneGroup } from "../SceneBase.js";
-import { SceneGfx, ViewerRenderInput } from "../viewer.js";
-import { GfxDevice } from "../gfx/platform/GfxPlatform.js";
-import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper.js";
-import { parseSpyroTextures, buildSpyroLevel, buildSpyroSkybox, SpyroSkybox, SpyroLevel, parseSpyroMobyInstances, SpyroMobyInstance, parseSpyroLevelData, parseSpyroLevelData2 } from "./bin.js"
-import { SpyroLevelRenderer, SpyroSkyboxRenderer } from "./render.js"
-import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph.js";
-import { GfxRenderInstList } from "../gfx/render/GfxRenderInstManager.js";
-import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
-import { Checkbox, COOL_BLUE_COLOR, Panel, RENDER_HACKS_ICON } from "../ui.js";
-import { FakeTextureHolder, TextureHolder } from "../TextureHolder.js";
-import { CameraController } from "../Camera.js";
+import { Destroyable, SceneContext, SceneDesc, SceneGroup } from "../SceneBase";
+import { SceneGfx, ViewerRenderInput } from "../viewer";
+import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
+import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
+import { buildGround, buildSky, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
+import { readMetalTexture, buildMobyInstances, buildMobys, buildSharedMobys, SpyroMobyModel } from "./bin_moby";
+import ArrayBufferSlice from "../ArrayBufferSlice";
+import { SpyroLevelData, SpyroRenderer } from "./render";
+import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
+import { GfxRenderInstList } from "../gfx/render/GfxRenderInstManager";
+import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers";
+import { Checkbox, COOL_BLUE_COLOR, Panel, RENDER_HACKS_ICON } from "../ui";
+import { FakeTextureHolder, TextureHolder } from "../TextureHolder";
+import { CameraController } from "../Camera";
+import { Color, colorNewFromRGBA } from "../Color";
+import { buildRawTextures, SpyroTextureData } from "./texture";
+
+// Credit to https://github.com/TheMobyCollective/spyro-1 for most of the moby parsing, some of the shader values and some advanced rendering logic
+// Credit to "Spyro World Viewer" by Kly_Men_COmpany for the initial level ground parsing and reverse-engineering work
 
 /*
 TODO
 
-Re-write rendering setup and binary parsing
-    Parsing will be re-done (it's a mess right now) after I make a comprehensive doc of the subfile sections
-Some moby instances aren't detected for regular levels when they should be
 More thoroughly check texture rotation permutations, SWV has some of them wrong. Annoying to check since they're so rare
-Fix or redo water detection. There's some false positives, see the ice in S3 Icy Peak for an example
-    Also a few other small issues with water rendering, but it's close enough for now
+Do more spot checking for water detection and transparency modes. It should be mostly right, aside from the opinionated wave animation
+Cleanup which moby instances are visible by default and which animations are played
+    These will be opinionated and can be partially disabled with a toggle
+Investigate mobys that have more than one model like the butterfly bottles or thieves with eggs
 
-Spyro 1
-    Figure out edges of "water" in Gnasty's Loot, Icy Flight or Twilight Harbor
+Spyro 2
+    Stray geometry with scrolling texture in Shady Oasis (???)
 
 Spyro 3
-    Mushroom Speedway's mushrooms should have transparent parts but they aren't marked as transparent
     Figure out how some sublevels' textures have their COR versions loaded into VRAM
         Apparently COR textures that only appear in sublevels (as opposed to both itself and the parent level)
         won't have their data loaded into VRAM until you actually go into the sublevel itself. The tile headers
-        are correctly parsed, so it's not an issue with parsing or other texture logic. For now, the workaround
-        is to just use only their lower-resolution versions. I can only assume that somewhere in either of the
+        are correctly parsed, so it's not an issue with parsing or other texture logic (the VRAM it's pointing to is garbage).
+        For now, the workaround is to just use only their lower-resolution versions. I can only assume that somewhere in either of the
         sublevel's sub-subfiles, there's additional VRAM data. It's loaded in the lower left section of the right half
         when viewing the VRAM in an emulator (enter/leave the manta ray sublevel in desert ruins for an obvious example with
         the water surface texture). The level files aren't big enough to have multiple copies of the entire image VRAM,
         so it's not a complete overwrite
+    Investigate why some sublevel mobys don't have instances (runtime created?)
 
 Nice to have
 
-Mobys (gems, NPCs, enemies, etc.)
-    Only their per-level instances are implemented (position and type)
+Runtime color changes to mobys. Would need to approximate them, at best. Examples are the gem chests and flight level arches in S1
 Remove hardcoded tile scrolling and read from level data (tile indices and speed)
-Look into removing the hardcoded water animation and read from level data (if it's even there, it might not be)
-Misc level effects, such as vertex color "shimmering" under water sections in S2/S3 and lava movement
+    Scrolling may be per-part rather than per-texture, since it's possible, but rare, for two parts to be scrolling/not scrolling and share a texture
+Animated textures such as the supercharge panels
+Look into removing the hardcoded water animation and read from level data (if it's even there, it might be runtime instead)
+Misc level effects, such as vertex color "shimmering" under water sections in S2/S3 (also in Dark Hollow in S1) and lava movement
 Optional weather effects, such as the snow falling in S3 Super Bonus Round
-Back-face culling. Winding order is not consistent so this may not be feasilble
-Figure out a way to correctly render LOD and MDL polys at the same time without overlap
-    This is not easy since parts will contain both types of polys. Parts with only LOD polys don't connect to the rest of the geometry
-Have an option to visualize the collision data, since that's (supposedly) separate from the visible geometry
+Have an option to visualize the collision data (as a wireframe maybe?)
+    This is a huge part of the level subfiles. The format has been somewhat deciphered in old forum posts
+Have an option to simulate the game's LOD system
+    Currently there is just a toggle for high and low LOD ground parts (referred to as MDL and LOD respectively)
+    It's deceptively complicated and may not be worth the effort and performance cost (ironically) with modern rendering techniques
 */
+
+class SharedMobyModels implements Destroyable {
+    constructor(public models: Map<number, SpyroMobyModel>) {
+
+    }
+
+    public destroy(): void {
+        this.models.clear();
+    }
+}
 
 class Renderer implements SceneGfx {
     public textureHolder: TextureHolder;
     private renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
-    private levelRenderer: SpyroLevelRenderer;
-    private skyboxRenderer: SpyroSkyboxRenderer;
-    private clearColor: number[];
+    private levelRenderer: SpyroRenderer;
+    private clearColor: Color;
 
-    constructor(device: GfxDevice, level: SpyroLevel, skybox: SpyroSkybox, private mobyInstances: SpyroMobyInstance[]) {
+    constructor(device: GfxDevice, data: SpyroLevelData) {
         this.renderHelper = new GfxRenderHelper(device);
-        this.levelRenderer = new SpyroLevelRenderer(this.renderHelper.renderCache, level, this.mobyInstances);
-        this.skyboxRenderer = new SpyroSkyboxRenderer(this.renderHelper.renderCache, skybox);
-        this.clearColor = skybox.backgroundColor.map(c => c / 255);
-        const viewerTextures = [];
-        for (const t of this.levelRenderer.gfxTextures) {
-            viewerTextures.push({ gfxTexture: t });
-        }
-        this.textureHolder = new FakeTextureHolder(viewerTextures);
+        this.levelRenderer = new SpyroRenderer(this.renderHelper.renderCache, data);
+        const [r, g, b] = data.sky.backgroundColor;
+        this.clearColor = colorNewFromRGBA(r / 255, g / 255, b / 255);
+        const textures = [...this.levelRenderer.textures, ...this.levelRenderer.mobyRenderer.textures];
+        this.textureHolder = new FakeTextureHolder(textures.map((t) => ({ gfxTexture: t.gfxTexture })));
     }
 
-    protected prepareToRender(device: GfxDevice, viewerInput: ViewerRenderInput): void {
+    protected prepareToRender(viewerInput: ViewerRenderInput): void {
         this.renderHelper.renderInstManager.setCurrentList(this.renderInstListMain);
-        if (this.levelRenderer.showMobys) {
-            this.renderHelper.debugDraw.beginFrame(viewerInput.camera.projectionMatrix, viewerInput.camera.viewMatrix, viewerInput.backbufferWidth, viewerInput.backbufferHeight);
-        }
-        this.skyboxRenderer.prepareToRender(device, this.renderHelper, viewerInput);
-        this.levelRenderer.prepareToRender(device, this.renderHelper, viewerInput);
+        this.levelRenderer.prepareToRender(this.renderHelper, viewerInput);
         this.renderHelper.prepareToRender();
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {
         const builder = this.renderHelper.renderGraph.newGraphBuilder();
         const mainColorDesc = makeBackbufferDescSimple(GfxrAttachmentSlot.Color0, viewerInput, opaqueBlackFullClearRenderPassDescriptor);
-        mainColorDesc.clearColor = { r: this.clearColor[0], g: this.clearColor[1], b: this.clearColor[2], a: 1 };
+        mainColorDesc.clearColor = this.clearColor;
         const mainDepthDesc = makeBackbufferDescSimple(GfxrAttachmentSlot.DepthStencil, viewerInput, opaqueBlackFullClearRenderPassDescriptor);
+        mainDepthDesc.pixelFormat = GfxFormat.D24_S8;
         const mainColorTargetID = builder.createRenderTargetID(mainColorDesc, 'Main Color');
         const mainDepthTargetID = builder.createRenderTargetID(mainDepthDesc, 'Main Depth');
         builder.pushPass((pass) => {
@@ -95,12 +106,9 @@ class Renderer implements SceneGfx {
                 this.renderInstListMain.drawOnPassRenderer(this.renderHelper.renderCache, passRenderer);
             });
         });
-        if (this.levelRenderer.showMobys) {
-            this.renderHelper.debugDraw.pushPasses(builder, mainColorTargetID, mainDepthTargetID);
-        }
         this.renderHelper.antialiasingSupport.pushPasses(builder, viewerInput, mainColorTargetID);
         builder.resolveRenderTargetToExternalTexture(mainColorTargetID, viewerInput.onscreenTexture);
-        this.prepareToRender(device, viewerInput);
+        this.prepareToRender(viewerInput);
         builder.execute();
         this.renderInstListMain.reset();
     }
@@ -109,24 +117,31 @@ class Renderer implements SceneGfx {
         const panel = new Panel();
         panel.customHeaderBackgroundColor = COOL_BLUE_COLOR;
         panel.setTitle(RENDER_HACKS_ICON, "Render Hacks");
-        const toggleLOD = new Checkbox("Use LOD polygons", false);
-        toggleLOD.onchanged = () => {
-            this.levelRenderer.useLOD = toggleLOD.checked
-        };
-        panel.contents.appendChild(toggleLOD.elem);
-        const toggleTextures = new Checkbox("Enable textures", true);
-        toggleTextures.onchanged = () => {
-            this.levelRenderer.showTextures = toggleTextures.checked
-        };
-        panel.contents.appendChild(toggleTextures.elem);
-        if (this.mobyInstances.length === 0) {
-            return [panel];
+
+        if (this.levelRenderer.mobyRenderer.hasVisibleMobys()) {
+            const showMobys = new Checkbox("Show mobys", this.levelRenderer.mobyRenderer.visible);
+            showMobys.onchanged = () => {
+                this.levelRenderer.mobyRenderer.visible = showMobys.checked;
+            };
+            panel.contents.appendChild(showMobys.elem);
         }
-        const showMobysCheckbox = new Checkbox("Show moby positions (debug)", false);
-        showMobysCheckbox.onchanged = () => {
-            this.levelRenderer.showMobys = showMobysCheckbox.checked
-        };
-        panel.contents.appendChild(showMobysCheckbox.elem);
+
+        if (this.levelRenderer.portalRenderer !== null) {
+            const distanceEffects = new Checkbox("Apply portal distance effects", this.levelRenderer.portalRenderer.distanceEffects);
+            distanceEffects.onchanged = () => {
+                this.levelRenderer.portalRenderer!.distanceEffects = distanceEffects.checked;
+            };
+            panel.contents.appendChild(distanceEffects.elem);
+        }
+
+        if (this.levelRenderer.hasLowLOD()) {
+            const useLowLOD = new Checkbox("Use low LOD ground", this.levelRenderer.useLowLOD);
+            useLowLOD.onchanged = () => {
+                this.levelRenderer.useLowLOD = useLowLOD.checked;
+            };
+            panel.contents.appendChild(useLowLOD.elem);
+        }
+
         return [panel];
     }
 
@@ -137,93 +152,85 @@ class Renderer implements SceneGfx {
     public destroy(device: GfxDevice): void {
         this.renderHelper.destroy();
         this.textureHolder.destroy(device);
-        this.skyboxRenderer.destroy(device);
         this.levelRenderer.destroy(device);
     }
 }
 
-const pathBase = "Spyro1";
-class S1Level implements SceneDesc {
+class LevelDesc implements SceneDesc {
     public id: string;
-    private gameNumber: number;
 
-    constructor(public subfileID: number, public name: string) {
-        this.id = subfileID.toString();
-        this.gameNumber = 1;
+    constructor(private gameNumber: number, private subfileID: number, public name: string, private sublevelID = 0) {
+        this.id = sublevelID > 0 ? `${subfileID}_${sublevelID}` : subfileID.toString();
+    }
+
+    private parseLevelData(levelFile: ArrayBufferSlice): SpyroLevelRawData {
+        switch (this.gameNumber) {
+            case 1:
+                return parseSubfile(levelFile, this.subfileID >= 11 && this.subfileID <= 79);
+            case 2:
+                {
+                    const levelData = parseSubfile2(levelFile, 2, 0, this.subfileID >= 188);
+                    levelData.vram.applyFontStripFix();
+                    return levelData;
+                }
+            default:
+                return parseSubfile2(levelFile, 3, this.sublevelID, this.subfileID >= 184);
+        }
     }
 
     public async createScene(device: GfxDevice, context: SceneContext): Promise<SceneGfx> {
-        const levelFile = await context.dataFetcher.fetchData(`${pathBase}/sf${this.subfileID}.bin`);
-        const { vram, textureList, ground, sky, subfile4 } = parseSpyroLevelData(levelFile);
-        const mobys = subfile4 ? parseSpyroMobyInstances(subfile4.createDataView(), this.gameNumber) : [];
-        const textures = parseSpyroTextures(vram, textureList.createDataView(), this.gameNumber);
-        const level = buildSpyroLevel(ground.createDataView(), textures, this.gameNumber, this.subfileID);
-        const skybox = buildSpyroSkybox(sky.createDataView(), this.gameNumber);
-        return new Renderer(device, level, skybox, mobys);
+        const levelFile = await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf${this.subfileID}.bin`);
+        const rawData = this.parseLevelData(levelFile);
+        const mobyInstances = buildMobyInstances(rawData.mobyInstances, this.gameNumber);
+        const textures = buildRawTextures(rawData.vram, rawData.textureTable.createDataView(), this.gameNumber, this.subfileID, this.sublevelID);
+        const ground = buildGround(rawData.ground.createDataView(), textures, this.gameNumber, this.subfileID);
+        const sky = buildSky(rawData.sky.createDataView(), this.gameNumber);
+
+        // temp restrict mobys to standard levels
+        let isStandardLevel = false;
+        if ((this.gameNumber === 1 && this.subfileID >= 11 && this.subfileID <= 79) ||
+            (this.gameNumber === 2 && this.subfileID >= 16 && this.subfileID <= 72) ||
+            (this.gameNumber === 3 && this.subfileID >= 98 && this.subfileID <= 170)) {
+            isStandardLevel = true;
+        }
+
+        let mobyModels = new Map<number, SpyroMobyModel>();
+        let sharedMobyModels = new Map<number, SpyroMobyModel>();
+        let metalTexture: SpyroTextureData | null = null;
+        if (mobyInstances.length > 0 && isStandardLevel) {
+            mobyModels = buildMobys(levelFile, rawData.vram, this.gameNumber);
+            metalTexture = readMetalTexture(levelFile, rawData.vram, this.gameNumber);
+            if (this.gameNumber === 1) {
+                const shared = await context.dataShare.ensureObject(`Spyro${this.gameNumber}/SharedMobyModels`, async () => {
+                    return new SharedMobyModels(buildSharedMobys(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)));
+                });
+                sharedMobyModels = shared.models;
+            }
+        }
+
+        return new Renderer(device, { ground, sky, portals: rawData.portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
     }
 }
 
-const pathBase2 = "Spyro2";
-class S2Level implements SceneDesc {
-    public id: string;
-    private gameNumber: number;
-
-    constructor(public subfileID: number, public name: string) {
-        this.id = subfileID.toString();
-        this.gameNumber = 2;
-    }
-
-    public async createScene(device: GfxDevice, context: SceneContext): Promise<SceneGfx> {
-        const levelFile = await context.dataFetcher.fetchData(`${pathBase2}/sf${this.subfileID}.bin`);
-        const { vram, textureList, ground, sky, subfile4 } = parseSpyroLevelData2(levelFile, this.gameNumber, this.subfileID >= 188);
-        vram.applyFontStripFix();
-        const mobys = subfile4 ? parseSpyroMobyInstances(subfile4.createDataView(), this.gameNumber) : [];
-        const textures = parseSpyroTextures(vram, textureList.createDataView(), this.gameNumber);
-        const level = buildSpyroLevel(ground.createDataView(), textures, this.gameNumber, this.subfileID);
-        const skybox = buildSpyroSkybox(sky.createDataView(), this.gameNumber);
-        return new Renderer(device, level, skybox, mobys);
+class S1Level extends LevelDesc {
+    constructor(subfileID: number, name: string) {
+        super(1, subfileID, name);
     }
 }
 
-const pathBase3 = "Spyro3";
-class S3Level implements SceneDesc {
-    public id: string;
-    private gameNumber: number;
-
-    constructor(public subfileID: number, public name: string, private sublevelID?: number) {
-        this.id = subfileID.toString();
-        if (this.sublevelID !== undefined) {
-            this.id = `${subfileID}_${sublevelID}`;
-        }
-        this.gameNumber = 3;
-    }
-
-    public async createScene(device: GfxDevice, context: SceneContext): Promise<SceneGfx> {
-        const levelFile = await context.dataFetcher.fetchData(`${pathBase3}/sf${this.subfileID}.bin`);
-        const { vram, textureList, ground: g, grounds, sky: s, skys, subfile4 } = parseSpyroLevelData2(levelFile, this.gameNumber, this.subfileID >= 184);
-        const mobys = (this.sublevelID === undefined && subfile4) ? parseSpyroMobyInstances(subfile4.createDataView(), this.gameNumber) : [];
-        let ground = g;
-        if (this.sublevelID && grounds && grounds.length > 0) {
-            ground = grounds[this.sublevelID - 1];
-        }
-        let sky = s;
-        if (this.sublevelID && skys && skys.length > 0) {
-            sky = skys[this.sublevelID - 1];
-        }
-        const textures = parseSpyroTextures(vram, textureList.createDataView(), this.gameNumber, this.subfileID);
-        const level = buildSpyroLevel(ground.createDataView(), textures, this.gameNumber, this.subfileID);
-        const skybox = buildSpyroSkybox(sky.createDataView(), this.gameNumber);
-        return new Renderer(device, level, skybox, mobys);
+class S2Level extends LevelDesc {
+    constructor(subfileID: number, name: string) {
+        super(2, subfileID, name);
     }
 }
 
-// all subfile/level ids are 1-based from the NSTC versions and v1.1 of Spyro 3
-const id = "Spyro1";
-const id2 = "Spyro2";
-const id3 = "Spyro3";
-const name = "Spyro the Dragon";
-const name2 = "Spyro 2: Ripto's Rage!";
-const name3 = "Spyro: Year of the Dragon";
+class S3Level extends LevelDesc {
+    constructor(subfileID: number, name: string, sublevelID = 0) {
+        super(3, subfileID, name, sublevelID);
+    }
+}
+
+// all subfile/level ids are 1-based from the NTSC versions and v1.1 of Spyro 3
 const sceneDescs = [
     "Artisans",
     new S1Level(11, "Artisans"),
@@ -358,8 +365,8 @@ const sceneDescs3 = [
     new S3Level(100, "Sunny Villa (Sheila)", 1),
     new S3Level(100, "Sunny Villa (Skateboarding)", 2),
     new S3Level(102, "Cloud Spires"),
-    new S3Level(102, "Cloud Spires (Sublevel 1)", 1),
-    new S3Level(102, "Cloud Spires (Sublevel 2)", 2),
+    new S3Level(102, "Cloud Spires (Sun Minigame)", 1),
+    new S3Level(102, "Cloud Spires (Storm Minigame)", 2),
     new S3Level(104, "Molten Crater"),
     new S3Level(104, "Molten Crater (Sgt. Byrd)", 1),
     new S3Level(104, "Molten Crater (Thieves)", 2),
@@ -371,20 +378,20 @@ const sceneDescs3 = [
     new S3Level(110, "Sheila's Alp"),
     new S3Level(112, "Buzz's Dungeon"),
     new S3Level(114, "Crawdad Farm"),
-    "Midday Gardens",
-    new S3Level(116, "Midday Gardens"),
+    "Midday Garden",
+    new S3Level(116, "Midday Garden"),
     new S3Level(118, "Icy Peak"),
     new S3Level(118, "Icy Peak (Thieves)", 1),
     new S3Level(118, "Icy Peak (Ice Skating)", 2),
     new S3Level(120, "Enchanted Towers"),
     new S3Level(120, "Enchanted Towers (Skateboarding)", 1),
-    new S3Level(120, "Enchanted Towers (Sublevel)", 2),
+    new S3Level(120, "Enchanted Towers (Wolf Minigame)", 2),
     new S3Level(122, "Spooky Swamp"),
     new S3Level(122, "Spooky Swamp (Sheila)", 2),
     new S3Level(122, "Spooky Swamp (Boss)", 1),
     new S3Level(124, "Bamboo Terrace"),
     new S3Level(124, "Bamboo Terrace (Bentley)", 2),
-    new S3Level(124, "Bamboo Terrace (Sublevel)", 1),
+    new S3Level(124, "Bamboo Terrace (Boat Minigame)", 1),
     new S3Level(126, "Country Speedway"),
     new S3Level(128, "Sgt. Byrd's Base"),
     new S3Level(130, "Spike's Arena"),
@@ -392,15 +399,15 @@ const sceneDescs3 = [
     "Evening Lake",
     new S3Level(134, "Evening Lake"),
     new S3Level(136, "Frozen Altars"),
-    new S3Level(136, "Frozen Altars (Bentley)", 1),
-    new S3Level(136, "Frozen Altars (Sublevel)", 2),
+    new S3Level(136, "Frozen Altars (Boxing)", 1),
+    new S3Level(136, "Frozen Altars (Hockey)", 2),
     new S3Level(138, "Lost Fleet"),
     new S3Level(138, "Lost Fleet (Submarine)", 1),
     new S3Level(138, "Lost Fleet (Skateboarding)", 2),
     new S3Level(140, "Fireworks Factory"),
     new S3Level(140, "Fireworks Factory (Agent 9)", 2),
     new S3Level(140, "Fireworks Factory (Dragons)", 1),
-    new S3Level(140, "Fireworks Factory (Sublevel)", 3),
+    new S3Level(140, "Fireworks Factory (Enemy Gauntlet)", 3),
     new S3Level(142, "Charmed Ridge"),
     new S3Level(142, "Charmed Ridge (Sgt. Byrd)", 1),
     new S3Level(142, "Charmed Ridge (Beanstalk)", 2),
@@ -418,7 +425,7 @@ const sceneDescs3 = [
     new S3Level(156, "Desert Ruins (Manta Ray)", 2),
     new S3Level(158, "Haunted Tomb"),
     new S3Level(158, "Haunted Tomb (Agent 9)", 2),
-    new S3Level(158, "Haunted Tomb (Sublevel)", 1),
+    new S3Level(158, "Haunted Tomb (Hoverboard)", 1),
     new S3Level(160, "Dino Mines"),
     new S3Level(160, "Dino Mines (Agent 9)", 3),
     new S3Level(160, "Dino Mines (Flooded Tunnel)", 2),
@@ -430,7 +437,7 @@ const sceneDescs3 = [
     new S3Level(170, "Super Bonus Round"),
     new S3Level(170, "Super Bonus Round (Submarine)", 1),
     new S3Level(170, "Super Bonus Round (Rocketboarding)", 2),
-    new S3Level(170, "Super Bonus Round (Sorceress)", 3),
+    new S3Level(170, "Super Bonus Round (Sorceress Rematch)", 3),
     "Cutscenes",
     new S3Level(7, "Title Screen"),
     new S3Level(10, "An Evil Plot Unfolds..."),
@@ -464,9 +471,9 @@ const sceneDescs3 = [
     new S3Level(192, "Charmed Ridge (Beanstalk)"),
     new S3Level(193, "Haunted Tomb"),
     new S3Level(194, "Cloud Spires"),
-    new S3Level(195, "Bamboo Terrace (Sublevel)")
+    new S3Level(195, "Bamboo Terrace (Boat Minigame)")
 ];
 
-export const sceneGroup: SceneGroup = { id: id, name: name, sceneDescs: sceneDescs };
-export const sceneGroup2: SceneGroup = { id: id2, name: name2, sceneDescs: sceneDescs2 };
-export const sceneGroup3: SceneGroup = { id: id3, name: name3, sceneDescs: sceneDescs3 };
+export const sceneGroup: SceneGroup = { id: "Spyro1", name: "Spyro the Dragon", sceneDescs };
+export const sceneGroup2: SceneGroup = { id: "Spyro2", name: "Spyro 2: Ripto's Rage!", sceneDescs: sceneDescs2 };
+export const sceneGroup3: SceneGroup = { id: "Spyro3", name: "Spyro: Year of the Dragon", sceneDescs: sceneDescs3 };
