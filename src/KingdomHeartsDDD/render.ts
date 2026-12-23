@@ -102,7 +102,7 @@ class ShapeRenderer extends LuxShapeRenderer {
     }
 
     protected setMegaStateFlags(shape: LuxShape): void {
-        this.megaStateFlags.polygonOffset = (shape.attribute & LuxShapeAttribute.DROP_SHADOW) === 0;
+        this.megaStateFlags.polygonOffset = (shape.attribute & (LuxShapeAttribute.DECAL | LuxShapeAttribute.BLEND_SEMITRANSPARENT | LuxShapeAttribute.BLEND_ADDITIVE)) !== 0;
     }
 
     protected setVertexBuffers(cache: GfxRenderCache, shape: LuxShape, scale: number): void {

@@ -244,8 +244,6 @@ Leaf textures on destiny island have bilinear bleed, however this is present in 
 Shadows in the third district are the wrong color, they are supposed to be black, not silver (they're correct everywhere else though???)
 Spellican's broomstick is stretched
 Both rhino variants have the spike ball visible (it doesn't hide when animated, as if the bone weights were to be set to 0)
-Some instances of z-fighting, see note below
-Some instances of incorrect depth sorting for transparent objects, see note below
 Some TXA speeds and frame construction is wrong, see note below
 
 TODO
@@ -262,9 +260,6 @@ TXAs need some touchup
     Also want to figure out how eye blinking TXAs should work since they're way too fast when used as-is (might need some rng for the timing)
     Add the ability the choose specific textures to exclude from animation (n_ex020 for example needs the shadow to not pulse when idle)
     The logic that builds the frames is not exactly right, see the post office conveyer belt lights which should be faster
-Depth bias/poly offset needs more work to fix z-fighting. Only some z-fighting is fixed with the current logic
-    Mostly the buildings in twtnw are affected by this (or something very similar)
-    There's also pretty bad z-fighting on the ground path in the Traverse Town garden
 Investigate di60 some more to see if the text of the credits can be loaded (in English)
 Add more descriptors to duplicate room names, such as "(Boss)" or "(Cutscene)", mostly in tron, pinocchio and twtnw
 Figure out how to handle models with different parts in separate files
@@ -382,7 +377,7 @@ const sceneDescs = [
     new Room("pi11", "Windup Way"),
     new Room("pi12", "Circus"),
     new Room("pi04", "Promontory"),
-    new Room("pi16", "Promontory"),
+    new Room("pi16", "Promontory (Cutscene)"),
     new Room("pi02", "Ocean Floor"),
     new Room("pi03", "Ocean Depths"),
     new Room("pi19", "Ocean Depths"),

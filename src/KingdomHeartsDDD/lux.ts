@@ -22,14 +22,14 @@ import { AABB } from "../Geometry";
 // Credit to OOT3D for the basis of the skeletal animation code
 
 export enum LuxShapeAttribute {
-    UNK0, // most shapes within a model seem to alternate between 0 and 1, unknown usage
-    UNK1, // most shapes within a model seem to alternate between 0 and 1, unknown usage
+    UNK0 = 1, // most shapes within a model seem to alternate between 0 and 1, unknown usage
+    DECAL = 2, // opaque shape that lies on top of another shape, needs a depth bias
     NO_CULL = 4,
     BLEND_SEMITRANSPARENT = 32,
     BLEND_ADDITIVE = 64,
     UNK8 = 256, // every blended shape in a model's first list has this or 512
     UNK9 = 512,
-    DROP_SHADOW = 1024, // used for polygon offset value, somewhat inconsistent, fixes some shapes and breaks others
+    GROUND = 1024, // set on every shape of a room part with pmp flag 4, might indicate shadow recipient?
 }
 
 // this might be more of a group number, since room parts will always be grouped together by this value to determine rendering behavior
