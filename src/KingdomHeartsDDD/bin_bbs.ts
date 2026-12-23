@@ -1,6 +1,6 @@
 import { mat4, vec3 } from "gl-matrix";
 import { DreamDropParser } from "./bin";
-import { LuxBone, LuxModel, LuxModelInfo, LuxOLO, LuxPAM, LuxPMP, LuxPVD, LuxShape, LuxTextureAnimation, LuxTXA, LuxTXAFrame } from "./lux";
+import { LuxBone, LuxMaterial, LuxModel, LuxModelInfo, LuxOLO, LuxPAM, LuxPMP, LuxPVD, LuxShape, LuxTextureAnimation, LuxTXA, LuxTXAFrame } from "./lux";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { decodeBBSTIM2 } from "./texture";
 
@@ -63,21 +63,16 @@ export interface BBSPMP extends LuxPMP {
 }
 
 export interface BBSModel extends LuxModel {
-    textureNames: string[];
     tims: BBSTIM2[];
 }
 
 interface TIM2Info {
     offset: number;
     name: string;
-    scrollX: number;
-    scrollY: number;
 }
 
 export interface BBSTIM2 {
     name: string;
-    scrollX: number;
-    scrollY: number;
     data: ArrayBufferSlice;
 }
 
@@ -328,10 +323,8 @@ export class BBSParser extends DreamDropParser {
         for (let i = 0; i < textureCount; i++) {
             const dataOffset = this.getUint32();
             const name = this.getString(12);
-            const scrollX = this.getFloat();
-            const scrollY = this.getFloat();
-            this.offset += 8;
-            timInfos[i] = { name, offset: dataOffset, scrollX, scrollY };
+            this.offset += 16; // scroll x and y, always the same as the PMO materials (so skip here)
+            timInfos[i] = { name, offset: dataOffset };
         }
 
         const tims: BBSTIM2[] = Array(textureCount);
@@ -342,7 +335,7 @@ export class BBSParser extends DreamDropParser {
             this.offset = start + timInfos[i].offset + 16;
             const size = this.getUint32();
             const data = this.buffer.slice(start + timInfos[i].offset, start + timInfos[i].offset + size - 16);
-            tims[i] = { name: timInfos[i].name, scrollX: timInfos[i].scrollX, scrollY: timInfos[i].scrollY, data };
+            tims[i] = { name: timInfos[i].name, data };
         }
 
         return { pmos: pmos.filter(p => p.pmo !== undefined), tims: tims.filter(t => t !== undefined) };
@@ -369,18 +362,24 @@ export class BBSParser extends DreamDropParser {
             bbox[i] = this.getFloat();
         }
 
-        const textureNames = Array(textureCount);
-        const textureOffsets = Array(textureCount);
+        const materials: LuxMaterial[] = Array(textureCount);
         for (let i = 0; i < textureCount; i++) {
-            textureOffsets[i] = this.getUint32();
-            textureNames[i] = this.getString(12);
-            this.offset += 16; // scroll x and y could be here?
+            const textureOffset = this.getUint32();
+            const textureName = this.getString(12);
+            const scrollX = this.getFloat();
+            const scrollY = this.getFloat();
+            this.offset += 8;
+            materials[i] = { textureOffset, textureName, scrollX, scrollY };
         }
 
         const shapes: BBSShape[] = [];
         if (mesh0Offset !== 0) {
             this.offset = start + mesh0Offset;
-            shapes.push(...this.getShapes(skeletonOffset !== 0));
+            const firstList = this.getShapes(skeletonOffset !== 0);
+            for (const shape of firstList) {
+                shape.inFirstList = true;
+            }
+            shapes.push(...firstList);
         }
         if (mesh1Offset !== 0) {
             this.offset = start + mesh1Offset;
@@ -389,14 +388,14 @@ export class BBSParser extends DreamDropParser {
 
         const tims: BBSTIM2[] = [];
         if (readTextures) {
-            for (let i = 0; i < textureCount; i++) {
-                if (textureOffsets[i] === 0) {
+            for (const material of materials) {
+                if (material.textureOffset === 0) {
                     continue;
                 }
-                this.offset = start + textureOffsets[i] + 16;
+                this.offset = start + material.textureOffset + 16;
                 const size = this.getUint32();
-                const data = this.buffer.slice(start + textureOffsets[i], start + textureOffsets[i] + size - 16);
-                tims.push({ name: textureNames[i], scrollX: 0, scrollY: 0, data });
+                const data = this.buffer.slice(start + material.textureOffset, start + material.textureOffset + size - 16);
+                tims.push({ name: material.textureName, data });
             }
         }
 
@@ -436,13 +435,12 @@ export class BBSParser extends DreamDropParser {
                     m2[8], m2[9], m2[10], m2[11],
                     m2[12], m2[13], m2[14], m2[15]
                 );
-                const decomposedTransform = this.decomposeBoneTransform(transform);
-                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform, decomposedTransform };
+                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform };
             }
             skeleton = { skinnedBoneCount, skinWeightCount, bones };
         }
 
-        return { name, scale, flags, pmpFlags, bbox, shapes, skeleton, textureNames, tims };
+        return { name, scale, flags, pmpFlags, bbox, shapes, skeleton, materials, tims };
     }
 
     private getTXA(tims: BBSTIM2[], startOffset: number): LuxTXA[] {
@@ -465,11 +463,12 @@ export class BBSParser extends DreamDropParser {
             const animationOffset = this.getUint32();
 
             const ret1 = this.offset;
+            const data: ArrayBufferSlice[] = [];
             const animations: LuxTextureAnimation[] = Array(animationCount);
             this.offset = animationOffset;
             for (let j = 0; j < animationCount; j++) {
                 const animationName = this.getString(16);
-                const flags = this.getUshort();
+                const loop = this.getShort();
                 const frameCount = this.getShort();
                 const frameOffset = this.getUint32();
 
@@ -479,13 +478,14 @@ export class BBSParser extends DreamDropParser {
                 for (let k = 0; k < frameCount; k++) {
                     // it breaks here for non-PMO TXAs. the number at data offset is always outside the range of the txa file itself
                     const dataOffset = this.getUint32();
-                    const displayFrames = this.getShort();
-                    this.offset += 6;
-                    if (dataOffset === 0) {
-                        continue;
-                    }
+                    const duration = this.getShort();
+                    const randomDuration = this.getUshort();
+                    this.offset += 2;
+                    const blend = this.getByte() !== 0;
+                    this.offset += 1;
                     const tim = tims.find(t => t.name === textureName);
-                    if (!tim) {
+                    if (dataOffset === 0 || !tim) {
+                        frames.push({ dataIndex: -1, duration, randomDuration, blend });
                         continue;
                     }
                     const { format, width, height } = decodeBBSTIM2(tim.data);
@@ -508,16 +508,16 @@ export class BBSParser extends DreamDropParser {
                             bytesPerPixel = 0;
                             break;
                     }
-                    const data = this.buffer.subarray(startOffset + dataOffset, bytesPerPixel * width * height);
-                    frames.push({ displayFrames, data });
+                    frames.push({ dataIndex: data.length, duration, randomDuration, blend });
+                    data.push(this.buffer.subarray(startOffset + dataOffset, bytesPerPixel * width * height));
                 }
 
                 this.offset = ret2;
-                animations[j] = { name: animationName, frames, flags };
+                animations[j] = { name: animationName, frames, loopStart: Math.max(0, frameCount + loop) };
             }
 
             this.offset = ret1;
-            txas[i] = { name, textureName, defaultAnimationIndex, animations };
+            txas[i] = { name, textureName, defaultAnimationIndex, animations, data };
         }
 
         return txas;
