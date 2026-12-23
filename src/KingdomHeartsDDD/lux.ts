@@ -1,6 +1,6 @@
 import { mat4, vec3 } from "gl-matrix";
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { GfxBindingLayoutDescriptor, GfxBlendFactor, GfxBlendMode, GfxBufferFrequencyHint, GfxBufferUsage, GfxCompareMode, GfxCullMode, GfxDevice, GfxFormat, GfxIndexBufferDescriptor, GfxInputLayout, GfxMegaStateDescriptor, GfxMipFilterMode, GfxProgram, GfxSampler, GfxTexFilterMode, GfxTexture, GfxTextureDimension, GfxTextureUsage, GfxVertexBufferDescriptor, GfxWrapMode } from "../gfx/platform/GfxPlatform";
+import { GfxBindingLayoutDescriptor, GfxBlendFactor, GfxBlendMode, GfxBufferFrequencyHint, GfxBufferUsage, GfxCompareMode, GfxCullMode, GfxDevice, GfxFrontFaceMode, GfxFormat, GfxIndexBufferDescriptor, GfxInputLayout, GfxMegaStateDescriptor, GfxMipFilterMode, GfxProgram, GfxSampler, GfxTexFilterMode, GfxTexture, GfxTextureDimension, GfxTextureUsage, GfxVertexBufferDescriptor, GfxWrapMode } from "../gfx/platform/GfxPlatform";
 import { FakeTextureHolder, TextureHolder, TextureMapping } from "../TextureHolder";
 import { Destroyable } from "../SceneBase";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
@@ -94,6 +94,7 @@ export interface LuxModelInstance {
     shiftMatrix: mat4;
     bbox: AABB;
     setId: number;
+    mirrored?: boolean; // has a negative scale from its shift matrix
 }
 
 interface Skeleton {
@@ -356,7 +357,7 @@ export abstract class LuxShapeRenderer implements Destroyable {
         this.indexBufferDescriptor = { buffer: createBufferFromData(cache.device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, shape.indices.buffer), byteOffset: 0 };
     }
 
-    public prepareToRender(renderHelper: GfxRenderHelper, viewerInput: ViewerRenderInput, ranTXA: boolean, instanceDepth: number) {
+    public prepareToRender(renderHelper: GfxRenderHelper, viewerInput: ViewerRenderInput, ranTXA: boolean, instanceDepth: number, mirrored: boolean = false) {
         const renderInst = renderHelper.renderInstManager.newRenderInst();
 
         renderInst.setGfxProgram(this.gfxProgram!);
@@ -390,6 +391,10 @@ export abstract class LuxShapeRenderer implements Destroyable {
             }
         }
         renderInst.setMegaStateFlags(this.megaStateFlags);
+        if (mirrored) {
+            // "mirrored" room parts apparently have reverse winding order
+            renderInst.setMegaStateFlags({ frontFace: GfxFrontFaceMode.CW });
+        }
         if (!this.isSkybox) {
             renderInst.sortKey = this.isSortedTranslucent ? setSortKeyDepth(this.sortKey, instanceDepth, TRANSLUCENT_MAX_DEPTH) : this.sortKey;
         }
@@ -591,7 +596,7 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
             }
 
             for (const shape of this.shapes) {
-                shape.prepareToRender(renderHelper, viewerInput, ranTXA, instanceDepth);
+                shape.prepareToRender(renderHelper, viewerInput, ranTXA, instanceDepth, instance.mirrored);
             }
             ranTXA = true;
         }

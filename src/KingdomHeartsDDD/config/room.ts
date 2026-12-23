@@ -192,16 +192,6 @@ export const DREAMDROP_VALID_DROP_OLO = [
     "di60", "di61", "eh60", "eh61", "fa60", "fa61", "nd60", "nd61", "pi60", "pi61", "tl60", "tl61", "tm60", "tm61", "tw60", "tw61", "yt60"
 ];
 
-// rooms with mirrored geometry that doesn't work with the current backface culling logic
-export const DREAMDROP_NO_CULL_ROOMS = [
-    "nd15", "nd03", "tl01", "tl02", "tl04", "tl17", "tm02", "tm03", "tm16", "fa02", "rg02", "tp01", "tw12"
-];
-
-export const BBS_NO_CULL_ROOMS = [
-    "dp02", "sw04", "cd07", "cd08", "cd09", "cd10", "sb03", "sb05", "sb17", "sb19", "sb38", "sb11", "sb12", "rg02", "he01", "ls01", "ls02",
-    "vs02", "vs10", "bd03", "rg07", "rg09"
-];
-
 export const DREAMDROP_VALID_PVD = [
     "de01", "de02", "de03", "di01", "di02", "di03", "di05", "di60", "eh01", "eh02", "eh03", "eh04", "eh05", "eh06", "eh07", "eh08", "eh10",
     "eh11", "eh12", "eh13", "eh14", "eh20", "eh60", "eh61", "fa01", "fa02", "fa03", "fa05", "fa06", "fa07", "fa09", "fa10", "fa11", "fa15",

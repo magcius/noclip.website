@@ -6,7 +6,7 @@ import { DreamDropParser, DreamDropPMO, DreamDropPMP } from "./bin";
 import { DreamDropCTRTexture, DreamDropCTRTFormat, decodeDreamDropCTRT } from "./texture";
 import { Texture as ViewerTexture } from "../viewer.js";
 import { DreamDropRoomRenderer } from "./render";
-import { getDreamDropRoomConfig, DreamDropRoomConfig, DREAMDROP_RUNTIME_SETS, DREAMDROP_INVALID_SETDATA, DREAMDROP_VALID_DROP_OLO, DREAMDROP_VALID_OLO, DREAMDROP_NO_CULL_ROOMS, DREAMDROP_VALID_PVD } from "./config/room";
+import { getDreamDropRoomConfig, DreamDropRoomConfig, DREAMDROP_RUNTIME_SETS, DREAMDROP_INVALID_SETDATA, DREAMDROP_VALID_DROP_OLO, DREAMDROP_VALID_OLO, DREAMDROP_VALID_PVD } from "./config/room";
 import { COOL_BLUE_COLOR, EYE_ICON, MultiSelect, Panel } from "../ui";
 import { DREAMDROP_PAM, DREAMDROP_TXA, DREAMDROP_VALID_BOSS, DREAMDROP_VALID_D_OBJ, DREAMDROP_VALID_E_OBJ, DREAMDROP_VALID_ENEMY, DREAMDROP_VALID_F_OBJ, DREAMDROP_VALID_GIM, DREAMDROP_VALID_HIGH, DREAMDROP_VALID_NPC, DREAMDROP_VALID_PC, DREAMDROP_VALID_WEP } from "./config/data";
 import { LuxObjectSet, LuxOLOInstance, LuxPVD, LuxRenderer, LuxRoomObjects, LuxSkeletalAnimation, LuxTXA } from "./lux";
@@ -232,7 +232,7 @@ class Room implements SceneDesc {
             }
         }
 
-        return new Renderer(device, pmp, pvd, { sets, models, animations }, txas, DREAMDROP_NO_CULL_ROOMS.includes(this.id), config);
+        return new Renderer(device, pmp, pvd, { sets, models, animations }, txas, this.id === "tp01", config);
     }
 }
 
@@ -265,16 +265,6 @@ TXAs need some touchup
 Depth bias/poly offset needs more work to fix z-fighting. Only some z-fighting is fixed with the current logic
     Mostly the buildings in twtnw are affected by this (or something very similar)
     There's also pretty bad z-fighting on the ground path in the Traverse Town garden
-Figure out a better solution for back-face culling based on a shape's attribute
-    Right now any room that uses mirrored geometry is manually exempt from this since it makes half the room invisible. However, the current logic
-    is needed to fix several other rooms, like the frozen monstro and some tents in hunchback. The shape attributes are either just inconsistent or
-    there's some other logic that needs to be applied instead (however it is definitely per-shape, not per-model, see g_fa160 for an example of mixed culling).
-    The problem is that the specific room parts which are affected by this do not have different shape attributes than parts/objects that should/should not
-    their culling enabled, so there's no way to tell based on the data (vertex flags are only for parsing and don't have direct influence on rendering afaik).
-    Another thing is that the parts affected by this have the same pmp model id and the exact same geometry, but their pmp scale x is set to either 1 or -1,
-    see nd15_206_19 and nd15_207_19 for an example. The scale obviously is for the mirroring, but there's not any other discernable differences between them. It's
-    also not possible, as far as the shape attributes are concerned, that these models/shape don't have culling at all, since other shapes which use culling
-    in the game also have shape attribute values of both 0 and 1
 Investigate di60 some more to see if the text of the credits can be loaded (in English)
 Add more descriptors to duplicate room names, such as "(Boss)" or "(Cutscene)", mostly in tron, pinocchio and twtnw
 Figure out how to handle models with different parts in separate files

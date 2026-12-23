@@ -5,6 +5,7 @@ import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, Lux
 import { BBSModel, BBSShape } from "./bin_bbs";
 import { BBSShader } from "./shader";
 import { AABB } from "../Geometry";
+import { mat4 } from "gl-matrix";
 
 export class BBSRoomRenderer extends LuxRoomRenderer {
     protected setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void {
@@ -14,7 +15,7 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
         const shiftMatrix = computeLuxShiftMatrix(info.scale, info.rotation, info.position);
         const bbox = this.parts[i].bbox.clone();
         bbox.transform(bbox, shiftMatrix);
-        this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox }];
+        this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox, mirrored: mat4.determinant(shiftMatrix) < 0 }];
     }
 
     protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void {

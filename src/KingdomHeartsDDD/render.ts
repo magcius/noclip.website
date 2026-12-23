@@ -6,7 +6,7 @@ import { DreamDropRoomConfig } from "./config/room";
 import { DreamDropShader } from "./shader";
 import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxPVD, LuxRoomObjects, LuxRoomRenderer, LuxShape, LuxShapeAttribute, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture, LuxTextureAnimation, LuxTXA } from "./lux";
 import { DREAMDROP_HIDDEN_ROOM_PARTS, DREAMDROP_SKYBOX_CENTER } from "./config/data";
-import { vec3 } from "gl-matrix";
+import { mat4, vec3 } from "gl-matrix";
 import { AABB } from "../Geometry";
 
 export class DreamDropRoomRenderer extends LuxRoomRenderer {
@@ -45,7 +45,7 @@ export class DreamDropRoomRenderer extends LuxRoomRenderer {
         const shiftMatrix = computeLuxShiftMatrix(info.scale, info.rotation, pos);
         const bbox = this.parts[i].bbox.clone();
         bbox.transform(bbox, shiftMatrix);
-        this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox }];
+        this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox, mirrored: mat4.determinant(shiftMatrix) < 0 }];
     }
 
     protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void {

@@ -6,7 +6,7 @@ import { SceneGfx } from "../viewer";
 import { Texture as ViewerTexture } from "../viewer.js";
 import { BBSModel, BBSParser, BBSTIM2Format, BBSPMP } from "./bin_bbs";
 import { BBS_ARC_BOSS, BBS_ARC_ENEMY, BBS_ARC_GIMMICK, BBS_ARC_NPC, BBS_ARC_PC, BBS_ARC_PMO_OVERRIDE, BBS_ARC_WEAPON, BBS_MODEL_REMAP, BBS_PAM, BBS_PMO_ARC_OVERRIDE, BBS_VALID_PRESET_ARC } from "./config/data";
-import { BBS_DEFAULT_SETS, BBS_NO_CULL_ROOMS } from "./config/room";
+import { BBS_DEFAULT_SETS } from "./config/room";
 import { LuxObjectSet, LuxOLOInstance, LuxPVD, LuxRenderer, LuxRoomObjects, LuxSkeletalAnimation } from "./lux";
 import { BBSRoomRenderer } from "./render_bbs";
 import { decodeBBSTIM2, BBSTIM2Texture, padBBSTIM2 } from "./texture";
@@ -196,8 +196,8 @@ async function getRoomObjects(roomId: string, context: SceneContext): Promise<Lu
 }
 
 class Renderer extends LuxRenderer {
-    constructor(device: GfxDevice, pmp: BBSPMP, pvd: LuxPVD, objects: LuxRoomObjects, private defaultSets: number[], cullingOverride: boolean) {
-        super(device, pvd.clearColor, cullingOverride);
+    constructor(device: GfxDevice, pmp: BBSPMP, pvd: LuxPVD, objects: LuxRoomObjects, private defaultSets: number[]) {
+        super(device, pvd.clearColor, false);
 
         const tims = [...pmp.tims];
         for (const model of objects.models.values()) {
@@ -224,7 +224,7 @@ class Renderer extends LuxRenderer {
         this.textureHolder = new FakeTextureHolder(viewerTextures);
         this.roomRenderer = new BBSRoomRenderer(this.renderHelper.renderCache, pmp, this.textures, objects, [], pvd);
         // sync culling override with ui toggle
-        this.roomRenderer.setCullingOverride(cullingOverride);
+        this.roomRenderer.setCullingOverride(false);
     }
 
     protected getSetPanel(): Panel {
@@ -288,7 +288,7 @@ class Room implements SceneDesc {
 
         const objects = await getRoomObjects(this.id, context);
 
-        return new Renderer(device, pmp, pvd, objects, BBS_DEFAULT_SETS.has(this.id) ? BBS_DEFAULT_SETS.get(this.id)! : [], BBS_NO_CULL_ROOMS.includes(this.id));
+        return new Renderer(device, pmp, pvd, objects, BBS_DEFAULT_SETS.has(this.id) ? BBS_DEFAULT_SETS.get(this.id)! : []);
     }
 }
 
