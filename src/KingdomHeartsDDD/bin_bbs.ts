@@ -463,11 +463,12 @@ export class BBSParser extends DreamDropParser {
             const animationOffset = this.getUint32();
 
             const ret1 = this.offset;
+            const data: ArrayBufferSlice[] = [];
             const animations: LuxTextureAnimation[] = Array(animationCount);
             this.offset = animationOffset;
             for (let j = 0; j < animationCount; j++) {
                 const animationName = this.getString(16);
-                const flags = this.getUshort();
+                const loop = this.getShort();
                 const frameCount = this.getShort();
                 const frameOffset = this.getUint32();
 
@@ -477,13 +478,14 @@ export class BBSParser extends DreamDropParser {
                 for (let k = 0; k < frameCount; k++) {
                     // it breaks here for non-PMO TXAs. the number at data offset is always outside the range of the txa file itself
                     const dataOffset = this.getUint32();
-                    const displayFrames = this.getShort();
-                    this.offset += 6;
-                    if (dataOffset === 0) {
-                        continue;
-                    }
+                    const duration = this.getShort();
+                    const randomDuration = this.getUshort();
+                    this.offset += 2;
+                    const blend = this.getByte() !== 0;
+                    this.offset += 1;
                     const tim = tims.find(t => t.name === textureName);
-                    if (!tim) {
+                    if (dataOffset === 0 || !tim) {
+                        frames.push({ dataIndex: -1, duration, randomDuration, blend });
                         continue;
                     }
                     const { format, width, height } = decodeBBSTIM2(tim.data);
@@ -506,16 +508,16 @@ export class BBSParser extends DreamDropParser {
                             bytesPerPixel = 0;
                             break;
                     }
-                    const data = this.buffer.subarray(startOffset + dataOffset, bytesPerPixel * width * height);
-                    frames.push({ displayFrames, data });
+                    frames.push({ dataIndex: data.length, duration, randomDuration, blend });
+                    data.push(this.buffer.subarray(startOffset + dataOffset, bytesPerPixel * width * height));
                 }
 
                 this.offset = ret2;
-                animations[j] = { name: animationName, frames, flags };
+                animations[j] = { name: animationName, frames, loopStart: Math.max(0, frameCount + loop) };
             }
 
             this.offset = ret1;
-            txas[i] = { name, textureName, defaultAnimationIndex, animations };
+            txas[i] = { name, textureName, defaultAnimationIndex, animations, data };
         }
 
         return txas;

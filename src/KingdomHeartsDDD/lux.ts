@@ -42,10 +42,6 @@ export enum LuxModelFlags {
     BILLBOARD = 1024
 }
 
-enum TXAFlags {
-    BLEND = 4 // not 100% accurate, but works almost all the time
-}
-
 export interface LuxPMP {
     pmos: LuxModelInfo[];
 }
@@ -157,22 +153,20 @@ export interface LuxTXA {
     textureName: string;
     defaultAnimationIndex: number;
     animations: LuxTextureAnimation[];
+    data: ArrayBufferSlice[]; // texture data that replaces the base texture
 }
 
 export interface LuxTextureAnimation {
     name: string;
     frames: LuxTXAFrame[];
-    flags: number;
+    loopStart: number; // frame to jump to once the last frame ends
 }
 
 export interface LuxTXAFrame {
-    displayFrames: number; // amount of frames to show the texture, assumed to be at 30 FPS (i.e. "15" will show it for half a second)
-    data: ArrayBufferSlice;
-}
-
-interface TXAKeyframe {
-    index: number;
-    startFrame: number;
+    dataIndex: number;
+    duration: number; // frames per second at 30 FPS
+    randomDuration: number; // max number of frames to randomly add to the duration
+    blend: boolean;
 }
 
 export interface LuxPVD {
@@ -214,6 +208,13 @@ function getChannelValue(keyframes: LuxKeyframe[], frame: number, defaultValue: 
     return lerp(keyframes[index0].value, keyframes[index1].value, (frame - keyframes[index0].frame) / (keyframes[index1].frame - keyframes[index0].frame));
 }
 
+function createTextureMapping(texture: LuxTexture, gfxSampler: GfxSampler): TextureMapping {
+    const tm = new TextureMapping();
+    tm.gfxTexture = texture.gfxTexture;
+    tm.gfxSampler = gfxSampler;
+    return tm;
+}
+
 export function computeLuxShiftMatrix(scale: vec3, rotation: vec3, position: vec3) {
     const srt = mat4.create();
     computeModelMatrixSRT(srt,
@@ -222,6 +223,10 @@ export function computeLuxShiftMatrix(scale: vec3, rotation: vec3, position: vec
         position[0] * WORLD_SCALE, position[1] * WORLD_SCALE, position[2] * WORLD_SCALE
     );
     return srt;
+}
+
+export function getLuxTXAFrameTextureName(txa: LuxTXA, dataIndex: number): string {
+    return `${txa.textureName}_txa_${dataIndex}`;
 }
 
 export class LuxTexture {
@@ -262,25 +267,64 @@ export class LuxMaterialInstance {
     public name: string;
     public scrollX: number;
     public scrollY: number;
-    public textureMappings: TextureMapping[];
+    public textureMapping: TextureMapping;
 
-    constructor(material: LuxMaterial, textures: LuxTexture[], gfxSampler: GfxSampler) {
-        this.name = textures[0].name;
+    constructor(material: LuxMaterial, texture: LuxTexture, gfxSampler: GfxSampler, public animator?: LuxTextureAnimator) {
+        this.name = texture.name;
         this.scrollX = material.scrollX;
         this.scrollY = material.scrollY;
-        // mutliple textures are assumed to be for txa and not mips
-        this.textureMappings = [];
-        for (const texture of textures) {
-            const tm = new TextureMapping();
-            tm.gfxTexture = texture.gfxTexture;
-            tm.gfxSampler = gfxSampler;
-            this.textureMappings.push(tm);
+        this.textureMapping = createTextureMapping(texture, gfxSampler);
+    }
+}
+
+export class LuxTextureAnimator {
+    public previous: TextureMapping;
+    public current: TextureMapping;
+    public factor: number = 1;
+    public blend: boolean;
+    private frameMappings: TextureMapping[];
+    private frameIndex: number = -1;
+    private frameTime: number = 0;
+    private frameDuration: number = 0;
+
+    constructor(txa: LuxTXA, private animation: LuxTextureAnimation, textures: LuxTexture[], gfxSampler: GfxSampler) {
+        const base = createTextureMapping(textures.find(t => t.name === txa.textureName)!, gfxSampler);
+        this.frameMappings = animation.frames.map(f => {
+            const texture = f.dataIndex < 0 ? undefined : textures.find(t => t.name === getLuxTXAFrameTextureName(txa, f.dataIndex));
+            return texture ? createTextureMapping(texture, gfxSampler) : base;
+        });
+        this.blend = animation.frames.some(f => f.blend);
+        this.previous = base;
+        this.current = base;
+        this.setFrame(0);
+    }
+
+    public update(deltaFrames: number) {
+        const lastFrame = this.animation.frames.length - 1;
+        this.frameTime += deltaFrames;
+        while (this.frameTime >= this.frameDuration) {
+            if (this.frameIndex === lastFrame && this.animation.loopStart === lastFrame) {
+                // hold the last frame
+                this.frameTime = this.frameDuration;
+                break;
+            }
+            this.frameTime -= this.frameDuration;
+            this.setFrame(this.frameIndex < lastFrame ? this.frameIndex + 1 : this.animation.loopStart);
         }
+        this.factor = this.animation.frames[this.frameIndex].blend ? this.frameTime / this.frameDuration : 1;
+    }
+
+    private setFrame(index: number) {
+        const frame = this.animation.frames[index];
+        this.frameIndex = index;
+        this.previous = this.current;
+        this.current = this.frameMappings[index];
+        // make sure a duration of 0 is shown for just one frame
+        this.frameDuration = Math.max(1, frame.duration) + Math.floor(Math.random() * (frame.randomDuration + 1));
     }
 }
 
 export abstract class LuxShapeRenderer implements Destroyable {
-    protected hasTXA: boolean;
     protected doBlendTXA: boolean = false;
     protected gfxProgram?: GfxProgram;
     protected megaStateFlags: Partial<GfxMegaStateDescriptor>;
@@ -290,17 +334,10 @@ export abstract class LuxShapeRenderer implements Destroyable {
     private sortKey: number;
     private isSortedTranslucent: boolean;
     private drawCount: number;
-    private txaFactor: number = 0;
-    private txaKeyframes: TXAKeyframe[] = [];
-    private txaFrameCount: number = 0;
-    private txaIndexNow: number = 0;
-    private txaIndexNext: number = 0;
-    private txaFlip: number = 1;
-    private currentTXAFrame: number = 0;
     private bindingLayouts: GfxBindingLayoutDescriptor[];
     private cullMode: GfxCullMode;
 
-    constructor(cache: GfxRenderCache, shape: LuxShape, scale: number, private material: LuxMaterialInstance, txa?: LuxTextureAnimation, protected isSkybox: boolean = false, protected isBackground: boolean = false, boneCount: number = 0) {
+    constructor(cache: GfxRenderCache, shape: LuxShape, scale: number, private material: LuxMaterialInstance, protected isSkybox: boolean = false, protected isBackground: boolean = false, boneCount: number = 0) {
         const isTranslucent = (shape.attribute & LuxShapeAttribute.BLEND_SEMITRANSPARENT) !== 0;
         const additiveBlend = (shape.attribute & LuxShapeAttribute.BLEND_ADDITIVE) !== 0;
         const transparent = isTranslucent || additiveBlend;
@@ -326,29 +363,8 @@ export abstract class LuxShapeRenderer implements Destroyable {
 
         this.setVertexBuffers(cache, shape, scale);
 
-        if (txa) {
-            this.doBlendTXA = (txa.flags & TXAFlags.BLEND) !== 0 && txa.flags !== 65532;
-            const frames = txa.frames.length;
-            let n = 0;
-            this.txaKeyframes = Array(frames);
-            for (let i = 0; i < frames; i++) {
-                const f = Math.max(1.5, txa.frames[i].displayFrames);
-                this.txaKeyframes[i] = { index: i + 1, startFrame: f + n };
-                this.txaFrameCount += f;
-                n += f;
-            }
-            if (!this.doBlendTXA && frames > 1) {
-                // pad keyframes so the last frame is actually shown for how long it's supposed to (otherwise it will never show and skip back to the beginning)
-                this.txaFrameCount = this.txaKeyframes[frames - 1].startFrame + txa.frames[frames - 1].displayFrames;
-                this.txaKeyframes.push({ index: txa.frames.length, startFrame: this.txaFrameCount });
-            }
-        }
-        if (this.doBlendTXA) {
-            this.bindingLayouts = BINDING_LAYOUTS_TXA;
-        } else {
-            this.bindingLayouts = BINDING_LAYOUTS;
-        }
-        this.hasTXA = txa !== undefined;
+        this.doBlendTXA = this.material?.animator?.blend ?? false;
+        this.bindingLayouts = this.doBlendTXA ? BINDING_LAYOUTS_TXA : BINDING_LAYOUTS;
 
         const doRigidSkinning = shape.weights.filter(w => w !== 0.0).length === 0;
         this.setShader(cache, boneCount, shape.weights.length / shape.vertexCount, doRigidSkinning);
@@ -357,7 +373,7 @@ export abstract class LuxShapeRenderer implements Destroyable {
         this.indexBufferDescriptor = { buffer: createBufferFromData(cache.device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, shape.indices.buffer), byteOffset: 0 };
     }
 
-    public prepareToRender(renderHelper: GfxRenderHelper, viewerInput: ViewerRenderInput, ranTXA: boolean, instanceDepth: number, mirrored: boolean = false) {
+    public prepareToRender(renderHelper: GfxRenderHelper, instanceDepth: number, mirrored: boolean = false) {
         const renderInst = renderHelper.renderInstManager.newRenderInst();
 
         renderInst.setGfxProgram(this.gfxProgram!);
@@ -371,23 +387,16 @@ export abstract class LuxShapeRenderer implements Destroyable {
         // u_HasTexture (1)
         d[offset++] = this.material ? 1.0 : 0.0;
         // u_TXAFactor (1)
-        if (this.doBlendTXA) {
-            d[offset++] = this.txaFactor;
-        }
+        const animator = this.material?.animator;
+        d[offset++] = animator ? animator.factor : 1.0;
 
         if (this.material) {
-            if (this.hasTXA) {
-                if (!ranTXA) {
-                    this.currentTXAFrame += this.txaFlip * viewerInput.deltaTime * FRAME_TIME_30;
-                    this.advanceTXA();
-                }
-                if (this.doBlendTXA) {
-                    renderInst.setSamplerBindingsFromTextureMappings([this.material.textureMappings[this.txaIndexNow], this.material.textureMappings[this.txaIndexNext]]);
-                } else {
-                    renderInst.setSamplerBindingsFromTextureMappings([this.material.textureMappings[this.txaIndexNow]]);
-                }
+            if (!animator) {
+                renderInst.setSamplerBindingsFromTextureMappings([this.material.textureMapping]);
+            } else if (this.doBlendTXA) {
+                renderInst.setSamplerBindingsFromTextureMappings([animator.previous, animator.current]);
             } else {
-                renderInst.setSamplerBindingsFromTextureMappings([this.material.textureMappings[0]]);
+                renderInst.setSamplerBindingsFromTextureMappings([animator.current]);
             }
         }
         renderInst.setMegaStateFlags(this.megaStateFlags);
@@ -420,33 +429,6 @@ export abstract class LuxShapeRenderer implements Destroyable {
         }
     }
 
-    private advanceTXA() {
-        if (this.txaKeyframes.length === 1) {
-            // reverse animation once it completes and vice versa
-            if (this.currentTXAFrame > this.txaFrameCount) {
-                this.txaFlip *= -1;
-                this.currentTXAFrame = this.txaFrameCount - 1;
-            } else if (this.currentTXAFrame < 0) {
-                this.txaFlip *= -1;
-                this.currentTXAFrame = 0;
-            }
-        } else {
-            // otherwise start back at the beginning once complete
-            this.currentTXAFrame %= this.txaFrameCount;
-        }
-        const next = this.txaKeyframes.findIndex(kf => this.currentTXAFrame < kf.startFrame);
-        if (next === 0) {
-            this.txaIndexNow = 0;
-            this.txaIndexNext = this.txaKeyframes[0].index;
-            this.txaFactor = this.currentTXAFrame / this.txaKeyframes[0].startFrame;
-        } else {
-            const now = next - 1;
-            this.txaIndexNow = this.txaKeyframes[now].index;
-            this.txaIndexNext = this.txaKeyframes[next].index;
-            this.txaFactor = (this.currentTXAFrame - this.txaKeyframes[now].startFrame) / (this.txaKeyframes[next].startFrame - this.txaKeyframes[now].startFrame);
-        }
-    }
-
     protected abstract setMegaStateFlags(shape: LuxShape): void;
 
     protected abstract setVertexBuffers(cache: GfxRenderCache, shape: LuxShape, scale: number): void;
@@ -459,7 +441,6 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
     public instances: LuxModelInstance[] = [];
     public bbox: AABB;
     protected shapes: LuxShapeRenderer[];
-    protected hasTXA: boolean;
     protected isBillboard: boolean;
     protected isSkybox: boolean;
     protected isBackground: boolean;
@@ -469,7 +450,7 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
     protected bones: LuxBone[];
     protected boneMatrices: mat4[][] = [];
 
-    constructor(cache: GfxRenderCache, public name: string, model: LuxModel, materials: LuxMaterialInstance[], txas: LuxTXA[], protected animation?: LuxSkeletalAnimation) {
+    constructor(cache: GfxRenderCache, public name: string, model: LuxModel, materials: LuxMaterialInstance[], protected animation?: LuxSkeletalAnimation) {
         this.name = name;
         this.isSkybox = model.pmpFlags !== -1 && (model.pmpFlags & LuxModelFlags.SKYBOX) !== 0;
         this.isBackground = model.pmpFlags !== -1 && (model.pmpFlags & LuxModelFlags.BACKGROUND) !== 0;
@@ -488,20 +469,7 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
             if (calcBbox) {
                 allVertices.push(...shape.vertices);
             }
-            let txa = undefined;
-            for (const t of txas) {
-                const a = t.animations[t.defaultAnimationIndex];
-                if (!a) {
-                    continue;
-                }
-                if (materials[shape.textureIndex]) {
-                    if (materials[shape.textureIndex].name === t.textureName && a.frames.length > 0) {
-                        txa = a;
-                        break;
-                    }
-                }
-            }
-            this.shapes[i] = this.getShapeRenderer(cache, model, shape, materials, txa);
+            this.shapes[i] = this.getShapeRenderer(cache, model, shape, materials);
             if (model.pmpFlags === -1) {
                 this.shapes[i].setDrawAfterRoomParts();
             }
@@ -509,7 +477,6 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
         this.isBillboard = (model.flags & LuxModelFlags.BILLBOARD) !== 0;
 
         this.currentPAMFrame = 0;
-        this.hasTXA = txas.length > 0;
         this.pamFramerate = this.animation ? this.animation.framerate / 1000.0 : 0;
         this.bones = this.animation ? model.skeleton!.bones : [];
         if (this.animation) {
@@ -550,7 +517,6 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
 
     public prepareToRender(device: GfxDevice, renderHelper: GfxRenderHelper, viewerInput: ViewerRenderInput, selectedSets: number[]) {
         let ranAnimation = this.animation === undefined;
-        let ranTXA = !this.hasTXA;
         const template = renderHelper.renderInstManager.pushTemplate();
 
         for (const instance of this.instances) {
@@ -596,9 +562,8 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
             }
 
             for (const shape of this.shapes) {
-                shape.prepareToRender(renderHelper, viewerInput, ranTXA, instanceDepth, instance.mirrored);
+                shape.prepareToRender(renderHelper, instanceDepth, instance.mirrored);
             }
-            ranTXA = true;
         }
 
         renderHelper.renderInstManager.popTemplate();
@@ -647,7 +612,7 @@ export abstract class LuxModelRenderer implements Destroyable, Layer {
         }
     }
 
-    protected abstract getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[], txa?: LuxTextureAnimation): LuxShapeRenderer;
+    protected abstract getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[]): LuxShapeRenderer;
 }
 
 export abstract class LuxRoomRenderer implements Destroyable {
@@ -659,6 +624,7 @@ export abstract class LuxRoomRenderer implements Destroyable {
     public showFog: boolean = true;
     public brightness: number = 0.13; // darknesses and 7 lights shall clash...
     private allSetIndices: number[][];
+    private textureAnimators: Map<string, LuxTextureAnimator> = new Map();
 
     constructor(cache: GfxRenderCache, pmp: LuxPMP, textures: LuxTexture[], objects: LuxRoomObjects, txas: LuxTXA[], private pvd: LuxPVD) {
         const gfxSampler = cache.createSampler({
@@ -669,9 +635,17 @@ export abstract class LuxRoomRenderer implements Destroyable {
             wrapT: GfxWrapMode.Repeat
         });
 
+        for (const txa of txas) {
+            const animation = txa.animations[txa.defaultAnimationIndex];
+            if (!animation || animation.frames.length === 0 || this.textureAnimators.has(txa.textureName) || !textures.some(t => t.name === txa.textureName)) {
+                continue;
+            }
+            this.textureAnimators.set(txa.textureName, new LuxTextureAnimator(txa, animation, textures, gfxSampler));
+        }
+
         this.parts = Array(pmp.pmos.length);
         for (let i = 0; i < pmp.pmos.length; i++) {
-            this.setRoomPart(cache, pmp, pmp.pmos[i], i, textures, gfxSampler, txas);
+            this.setRoomPart(cache, pmp, pmp.pmos[i], i, textures, gfxSampler);
         }
 
         this.sets = objects.sets;
@@ -684,7 +658,7 @@ export abstract class LuxRoomRenderer implements Destroyable {
                 if (!model) {
                     continue;
                 }
-                this.setRoomObject(cache, model, i, instance, textures, gfxSampler, txas, objects.animations.get(instance.name));
+                this.setRoomObject(cache, model, i, instance, textures, gfxSampler, objects.animations.get(instance.name));
             }
         }
         if (this.allSetIndices.length === 0) {
@@ -705,6 +679,10 @@ export abstract class LuxRoomRenderer implements Destroyable {
     }
 
     public prepareToRender(device: GfxDevice, renderHelper: GfxRenderHelper, viewerInput: ViewerRenderInput) {
+        for (const animator of this.textureAnimators.values()) {
+            animator.update(viewerInput.deltaTime * FRAME_TIME_30);
+        }
+
         const template = renderHelper.renderInstManager.pushTemplate();
 
         template.setBindingLayouts(BINDING_LAYOUTS);
@@ -762,17 +740,21 @@ export abstract class LuxRoomRenderer implements Destroyable {
     protected createMaterials(model: LuxModel, textures: LuxTexture[], gfxSampler: GfxSampler): LuxMaterialInstance[] {
         const materials: LuxMaterialInstance[] = Array(model.materials.length);
         for (let i = 0; i < model.materials.length; i++) {
-            const texture = textures.find(t => t.name === model.materials[i].textureName);
-            if (texture && model.materials[i]) {
-                materials[i] = new LuxMaterialInstance(model.materials[i], [texture], gfxSampler);
+            if (!model.materials[i]) {
+                continue;
+            }
+            const textureName = model.materials[i].textureName;
+            const texture = textures.find(t => t.name === textureName);
+            if (texture) {
+                materials[i] = new LuxMaterialInstance(model.materials[i], texture, gfxSampler, this.textureAnimators.get(textureName));
             }
         }
         return materials;
     }
 
-    protected abstract setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[]): void;
+    protected abstract setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void;
 
-    protected abstract setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void;
+    protected abstract setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, animation?: LuxSkeletalAnimation): void;
 }
 
 export abstract class LuxRenderer implements SceneGfx {

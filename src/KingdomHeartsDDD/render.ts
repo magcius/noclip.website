@@ -4,7 +4,7 @@ import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { DreamDropPMO, DreamDropPMP } from "./bin";
 import { DreamDropRoomConfig } from "./config/room";
 import { DreamDropShader } from "./shader";
-import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxPVD, LuxRoomObjects, LuxRoomRenderer, LuxShape, LuxShapeAttribute, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture, LuxTextureAnimation, LuxTXA } from "./lux";
+import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxPVD, LuxRoomObjects, LuxRoomRenderer, LuxShape, LuxShapeAttribute, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture, LuxTXA } from "./lux";
 import { DREAMDROP_HIDDEN_ROOM_PARTS, DREAMDROP_SKYBOX_CENTER } from "./config/data";
 import { mat4, vec3 } from "gl-matrix";
 import { AABB } from "../Geometry";
@@ -21,26 +21,10 @@ export class DreamDropRoomRenderer extends LuxRoomRenderer {
         }
     }
 
-    protected setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[]): void {
+    protected setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void {
         const model = info.pmo as DreamDropPMO;
-        const materials: LuxMaterialInstance[] = Array(model.materials.length);
-        const modelTXAs: LuxTXA[] = [];
-        for (let j = 0; j < model.materials.length; j++) {
-            if (!model.materials[j]) {
-                continue;
-            }
-            const t = textures.filter(texture => texture.name.startsWith(model.materials[j].textureName));
-            if (t.length > 0) {
-                materials[j] = new LuxMaterialInstance(model.materials[j], t, gfxSampler);
-                for (const txa of txas) {
-                    if (txa.textureName === model.materials[j].textureName) {
-                        modelTXAs.push(txa);
-                        break;
-                    }
-                }
-            }
-        }
-        this.parts[i] = new ModelRenderer(cache, model.name, model, materials, modelTXAs);
+        const materials = this.createMaterials(model, textures, gfxSampler);
+        this.parts[i] = new ModelRenderer(cache, model.name, model, materials);
         const pos = DREAMDROP_SKYBOX_CENTER.includes(model.name) ? vec3.fromValues(0, 0, 0) : info.position;
         const shiftMatrix = computeLuxShiftMatrix(info.scale, info.rotation, pos);
         const bbox = this.parts[i].bbox.clone();
@@ -48,32 +32,15 @@ export class DreamDropRoomRenderer extends LuxRoomRenderer {
         this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox, mirrored: mat4.determinant(shiftMatrix) < 0 }];
     }
 
-    protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void {
+    protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, animation?: LuxSkeletalAnimation): void {
         const index = this.objects.findIndex(r => r.name === instance.name);
         const modelInstance = { shiftMatrix: computeLuxShiftMatrix([1, 1, 1], instance.rotation, instance.position), setId, bbox: new AABB() };
         if (index > -1) {
             modelInstance.bbox.transform(this.objects[index].bbox, modelInstance.shiftMatrix);
             this.objects[index].instances.push(modelInstance);
         } else {
-            const pmo = model as DreamDropPMO;
-            const materials: LuxMaterialInstance[] = Array(pmo.materials.length);
-            const modelTXAs: LuxTXA[] = [];
-            for (let i = 0; i < pmo.materials.length; i++) {
-                if (!pmo.materials[i]) {
-                    continue;
-                }
-                const t = textures.filter(texture => texture.name.startsWith(pmo.materials[i].textureName));
-                if (t.length > 0) {
-                    materials[i] = new LuxMaterialInstance(pmo.materials[i], t, gfxSampler);
-                    for (const txa of txas) {
-                        if (txa.textureName === pmo.materials[i].textureName) {
-                            modelTXAs.push(txa);
-                            break;
-                        }
-                    }
-                }
-            }
-            const renderer = new ModelRenderer(cache, instance.name, model, materials, modelTXAs, animation);
+            const materials = this.createMaterials(model, textures, gfxSampler);
+            const renderer = new ModelRenderer(cache, instance.name, model, materials, animation);
             if (instance.name.toLowerCase().startsWith("p_")) {
                 // hide player spawn locations by default to sync with ui panel
                 renderer.visible = false;
@@ -86,19 +53,19 @@ export class DreamDropRoomRenderer extends LuxRoomRenderer {
 }
 
 class ModelRenderer extends LuxModelRenderer {
-    constructor(cache: GfxRenderCache, name: string, model: LuxModel, materials: LuxMaterialInstance[], txas: LuxTXA[], animation?: LuxSkeletalAnimation) {
-        super(cache, name, model, materials, txas, animation);
+    constructor(cache: GfxRenderCache, name: string, model: LuxModel, materials: LuxMaterialInstance[], animation?: LuxSkeletalAnimation) {
+        super(cache, name, model, materials, animation);
         this.setVisible(!DREAMDROP_HIDDEN_ROOM_PARTS.includes(this.name));
     }
 
-    protected getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[], txa?: LuxTextureAnimation): LuxShapeRenderer {
-        return new ShapeRenderer(cache, shape, model.scale, materials[shape.textureIndex], txa, this.isSkybox, this.isBackground, this.animation ? model.skeleton!.bones.length : 0);
+    protected getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[]): LuxShapeRenderer {
+        return new ShapeRenderer(cache, shape, model.scale, materials[shape.textureIndex], this.isSkybox, this.isBackground, this.animation ? model.skeleton!.bones.length : 0);
     }
 }
 
 class ShapeRenderer extends LuxShapeRenderer {
-    constructor(cache: GfxRenderCache, shape: LuxShape, scale: number, material: LuxMaterialInstance, txa?: LuxTextureAnimation, isSkybox: boolean = false, isBackground: boolean = false, boneCount: number = 0) {
-        super(cache, shape, scale, material, txa, isSkybox, isBackground, boneCount);
+    constructor(cache: GfxRenderCache, shape: LuxShape, scale: number, material: LuxMaterialInstance, isSkybox: boolean = false, isBackground: boolean = false, boneCount: number = 0) {
+        super(cache, shape, scale, material, isSkybox, isBackground, boneCount);
     }
 
     protected setMegaStateFlags(shape: LuxShape): void {

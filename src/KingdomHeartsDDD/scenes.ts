@@ -9,7 +9,7 @@ import { DreamDropRoomRenderer } from "./render";
 import { getDreamDropRoomConfig, DreamDropRoomConfig, DREAMDROP_RUNTIME_SETS, DREAMDROP_INVALID_SETDATA, DREAMDROP_VALID_DROP_OLO, DREAMDROP_VALID_OLO, DREAMDROP_VALID_PVD } from "./config/room";
 import { COOL_BLUE_COLOR, EYE_ICON, MultiSelect, Panel } from "../ui";
 import { DREAMDROP_PAM, DREAMDROP_TXA, DREAMDROP_VALID_BOSS, DREAMDROP_VALID_D_OBJ, DREAMDROP_VALID_E_OBJ, DREAMDROP_VALID_ENEMY, DREAMDROP_VALID_F_OBJ, DREAMDROP_VALID_GIM, DREAMDROP_VALID_HIGH, DREAMDROP_VALID_NPC, DREAMDROP_VALID_PC, DREAMDROP_VALID_WEP } from "./config/data";
-import { LuxObjectSet, LuxOLOInstance, LuxPVD, LuxRenderer, LuxRoomObjects, LuxSkeletalAnimation, LuxTXA } from "./lux";
+import { getLuxTXAFrameTextureName, LuxObjectSet, LuxOLOInstance, LuxPVD, LuxRenderer, LuxRoomObjects, LuxSkeletalAnimation, LuxTXA } from "./lux";
 
 function getCharaSubDirectory(name: string) {
     switch (name.substring(0, 1).toLowerCase()) {
@@ -66,16 +66,19 @@ class Renderer extends LuxRenderer {
             ctrts.push(...(model as DreamDropPMO).ctrts);
         }
         for (const txa of txas) {
-            const ctrt = ctrts.find(t => t.name === txa.textureName)!;
+            const ctrt = ctrts.find(t => t.name === txa.textureName);
             const animation = txa.animations[txa.defaultAnimationIndex];
-            if (!animation) {
+            if (!ctrt || !animation) {
                 continue;
             }
-            for (let i = 0; i < animation.frames.length; i++) {
+            for (const dataIndex of new Set(animation.frames.map(f => f.dataIndex))) {
+                if (dataIndex < 0) {
+                    continue;
+                }
                 ctrts.push({
-                    name: `${ctrt.name}_${animation.name}_${i}`,
+                    name: getLuxTXAFrameTextureName(txa, dataIndex),
                     format: ctrt.format, width: ctrt.width, height: ctrt.height,
-                    data: animation.frames[i].data
+                    data: txa.data[dataIndex]
                 });
             }
         }
@@ -154,12 +157,6 @@ class Room implements SceneDesc {
             }
         }
 
-        const txas: LuxTXA[] = [];
-        if (config && config.hasTXA) {
-            const txaFile = await context.dataFetcher.fetchData(`${pathBase}/map/${pmpName}.txa`);
-            txas.push(...new DreamDropParser(txaFile).parseTXA(pmp.ctrts));
-        }
-
         const sets: LuxObjectSet[] = [];
         if (!DREAMDROP_INVALID_SETDATA.includes(this.id)) {
             const setDataFile = await context.dataFetcher.fetchData(`${pathBase}/setdata/${this.id}set.bin`);
@@ -213,10 +210,27 @@ class Room implements SceneDesc {
                 }
             }
         }
+        const ctrts = [...pmp.ctrts];
+        for (const model of models.values()) {
+            ctrts.push(...model.ctrts);
+        }
+        const txas: LuxTXA[] = [];
+        const addTXAs = (parsed: LuxTXA[]) => {
+            for (const txa of parsed) {
+                const animation = txa.animations[txa.defaultAnimationIndex];
+                if (animation && animation.frames.length > 0 && !txas.some(t => t.textureName === txa.textureName)) {
+                    txas.push(txa);
+                }
+            }
+        };
+        if (config && config.hasTXA) {
+            const txaFile = await context.dataFetcher.fetchData(`${pathBase}/map/${pmpName}.txa`);
+            addTXAs(new DreamDropParser(txaFile).parseTXA(ctrts));
+        }
         for (const model of models.values()) {
             if (DREAMDROP_TXA.includes(model.name)) {
                 const txaFile = await context.dataFetcher.fetchData(`${pathBase}/chara/${getCharaSubDirectory(model.name)}/${model.name}.txa`);
-                txas.push(...new DreamDropParser(txaFile).parseTXA(model.ctrts));
+                addTXAs(new DreamDropParser(txaFile).parseTXA(ctrts));
             }
         }
 
@@ -244,22 +258,12 @@ Leaf textures on destiny island have bilinear bleed, however this is present in 
 Shadows in the third district are the wrong color, they are supposed to be black, not silver (they're correct everywhere else though???)
 Spellican's broomstick is stretched
 Both rhino variants have the spike ball visible (it doesn't hide when animated, as if the bone weights were to be set to 0)
-Some TXA speeds and frame construction is wrong, see note below
 
 TODO
 
 Find a better way to do depth sorting. The current approach is haphazard and doesn't work 100% of the time
     Most of the remaining issues are either room parts or objects overlapping eachother. Parts to objects and objects to parts seems fine for now
     Also in 2.8, there are some visible instances of incorrect draw order, alebit at long distanes not noticeable in the original version
-TXAs need some touchup
-    What determines if the textures are blended needs refinement (right now it's more of a heuristic, supposedly the shape attribute could be used?)
-    There's also an edge case where the same animation will get out of sync across two separate models when one of them is culled
-        This is not a problem when it's separate instances of the same model, that case is handled. It only happens when two entirely separate
-        models happen to use the same txa. For an example, look at the flashing lights at the entrance of pi11 and move one of them in and out of sight
-    How frames are handled that have displayFrames as 0 might need tweaking, right need it just defaults to 1.5 since that matches the game the best
-    Also want to figure out how eye blinking TXAs should work since they're way too fast when used as-is (might need some rng for the timing)
-    Add the ability the choose specific textures to exclude from animation (n_ex020 for example needs the shadow to not pulse when idle)
-    The logic that builds the frames is not exactly right, see the post office conveyer belt lights which should be faster
 Investigate di60 some more to see if the text of the credits can be loaded (in English)
 Add more descriptors to duplicate room names, such as "(Boss)" or "(Cutscene)", mostly in tron, pinocchio and twtnw
 Figure out how to handle models with different parts in separate files
@@ -272,7 +276,7 @@ The container suspended from the ceiling (gl_tl110) should be moving up and down
 The timing of UV scrolling and TXAs may need some tweaking or further confirmation
     UV scrolling uses a multipler for 60 FPS, even though the game runs at 30 (if you're lucky). This was done using a side by side comparsion
     with an actual 3DS running the game. A frame time of 30 made the scrolling too slow. For TXAs, using a frame time of 30 resulted in a better
-    match than 60, but the displayFrames value is less understood and just my best guess for how to use it
+    match than 60. Frame durations of 0 are shown for only 1 frame
 Make back-face culling logic be always applied to objects and only be affected by the override for room parts
     This would be more so for BBS, but here in DDD a few objects need the culling to not have "inside out" textures
     The result would be objects always have it enabled, and room parts will use the existing logic of a default value and user override
@@ -299,7 +303,6 @@ Look into handling some animation/movement logic that's driven by the Lua script
 Look into how boss models are loaded, since only a few of them are loaded with OLOs
     Potentially handled by cutscene or "mission" files? Basically just need to find a plaintext reference to the models somewhere
 Investigate other file types such as GPL, SEB, EAD and ABC (known types listed in bin.ts)
-Eye blinking TXAs for character idle animations, see notes on TXAs further above
 
 May your heart be your guiding key
 */

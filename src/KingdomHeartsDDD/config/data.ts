@@ -396,7 +396,8 @@ export const DREAMDROP_PAM: Map<string, { name: string, index: number }> = new M
  */
 export const DREAMDROP_TXA = [
     "g_fa100", "g_tw390", "g_tw520", "g_tm730", "g_fa280", "g_fa300", "g_fa270", "g_fa290", "g_fa450", "g_fa350", "g_fa160", "d_eh110", "d_eh120",
-    "d_eh130", "d_pi120", "d_tl010", "d_tl020", "d_tl030", "g_pi610", "g_pi280", "g_pi270", "g_wm010"
+    "d_eh130", "d_pi120", "d_tl010", "d_tl020", "d_tl030", "g_pi610", "g_pi280", "g_pi270", "g_wm010", "n_ex020", "g_tm740", "p_ex020", "p_ex010",
+    "n_tm010"
 ];
 
 export const BBS_VALID_PRESET_ARC = [

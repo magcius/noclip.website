@@ -517,44 +517,53 @@ export class DreamDropParser {
         for (let i = 0; i < count; i++) {
             const name = this.getString(16);
             const textureName = this.getString(24);
-            this.offset += 8;
+            this.offset += 8; // u32 padding, u16 width, u16 height
             const animationCount = this.getShort();
             const defaultAnimationIndex = this.getShort();
             const animationOffset = this.getUint32();
 
             const ret = this.offset;
+            const ctrt = ctrts.find(t => t.name === textureName);
+            const data: ArrayBufferSlice[] = [];
+            const dataOffsets: number[] = [];
             const animations: LuxTextureAnimation[] = Array(animationCount);
             this.offset = animationOffset;
             for (let j = 0; j < animationCount; j++) {
                 const animationName = this.getString(16);
-                const flags = this.getUshort();
+                const loop = this.getShort();
                 const frameCount = this.getShort();
                 const frameOffset = this.getUint32();
 
                 const ret2 = this.offset;
-                const frames: LuxTXAFrame[] = [];
+                const frames: LuxTXAFrame[] = Array(frameCount);
                 this.offset = frameOffset;
                 for (let k = 0; k < frameCount; k++) {
                     const dataOffset = this.getUint32();
-                    const displayFrames = this.getShort();
-                    this.offset += 6;
-                    if (dataOffset === 0) {
-                        continue;
+                    const duration = this.getShort();
+                    const randomDuration = this.getUshort();
+                    this.offset += 2; // these are probably for lip syncing during cutscenes
+                    const blend = this.getByte() !== 0;
+                    this.offset += 1;
+
+                    // an offset of 0 shows the base texture
+                    let dataIndex = -1;
+                    if (dataOffset !== 0 && ctrt && dataOffset + ctrt.data.byteLength <= this.buffer.byteLength) {
+                        dataIndex = dataOffsets.indexOf(dataOffset);
+                        if (dataIndex === -1) {
+                            dataIndex = data.length;
+                            dataOffsets.push(dataOffset);
+                            data.push(this.buffer.slice(dataOffset, dataOffset + ctrt.data.byteLength));
+                        }
                     }
-                    const ctrt = ctrts.find(t => t.name === textureName);
-                    if (!ctrt || dataOffset + ctrt.data.byteLength > this.buffer.byteLength) {
-                        continue;
-                    }
-                    const data = this.buffer.slice(dataOffset, dataOffset + ctrt.data.byteLength);
-                    frames.push({ displayFrames, data });
+                    frames[k] = { dataIndex, duration, randomDuration, blend };
                 }
 
                 this.offset = ret2;
-                animations[j] = { name: animationName, frames, flags };
+                animations[j] = { name: animationName, frames, loopStart: Math.max(0, frameCount + loop) };
             }
 
             this.offset = ret;
-            txas[i] = { name, textureName, defaultAnimationIndex, animations };
+            txas[i] = { name, textureName, defaultAnimationIndex, animations, data };
         }
 
         return txas;

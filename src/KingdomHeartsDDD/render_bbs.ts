@@ -1,7 +1,7 @@
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
 import { GfxBufferFrequencyHint, GfxBufferUsage, GfxFormat, GfxSampler, GfxVertexBufferFrequency } from "../gfx/platform/GfxPlatform";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
-import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxRoomRenderer, LuxShape, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture, LuxTextureAnimation, LuxTXA } from "./lux";
+import { computeLuxShiftMatrix, LuxMaterialInstance, LuxModel, LuxModelInfo, LuxModelRenderer, LuxOLOInstance, LuxPMP, LuxRoomRenderer, LuxShape, LuxShapeRenderer, LuxSkeletalAnimation, LuxTexture } from "./lux";
 import { BBSModel, BBSShape } from "./bin_bbs";
 import { BBSShader } from "./shader";
 import { AABB } from "../Geometry";
@@ -11,14 +11,14 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
     protected setRoomPart(cache: GfxRenderCache, pmp: LuxPMP, info: LuxModelInfo, i: number, textures: LuxTexture[], gfxSampler: GfxSampler): void {
         const model = info.pmo as BBSModel;
         const materials = this.createMaterials(model, textures, gfxSampler);
-        this.parts[i] = new ModelRenderer(cache, model.name, model, materials, [], undefined);
+        this.parts[i] = new ModelRenderer(cache, model.name, model, materials);
         const shiftMatrix = computeLuxShiftMatrix(info.scale, info.rotation, info.position);
         const bbox = this.parts[i].bbox.clone();
         bbox.transform(bbox, shiftMatrix);
         this.parts[i].instances = [{ shiftMatrix, setId: -1, bbox, mirrored: mat4.determinant(shiftMatrix) < 0 }];
     }
 
-    protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, txas: LuxTXA[], animation?: LuxSkeletalAnimation): void {
+    protected setRoomObject(cache: GfxRenderCache, model: LuxModel, setId: number, instance: LuxOLOInstance, textures: LuxTexture[], gfxSampler: GfxSampler, animation?: LuxSkeletalAnimation): void {
         const index = this.objects.findIndex(r => r.name === instance.name);
         const modelInstance = { shiftMatrix: computeLuxShiftMatrix([1, 1, 1], instance.rotation, instance.position), setId, bbox: new AABB() };
         if (index > -1) {
@@ -26,7 +26,7 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
             this.objects[index].instances.push(modelInstance);
         } else {
             const materials = this.createMaterials(model, textures, gfxSampler);
-            const renderer = new ModelRenderer(cache, instance.name, model, materials, [], animation);
+            const renderer = new ModelRenderer(cache, instance.name, model, materials, animation);
             if (instance.name.toLowerCase().startsWith("p") && instance.name.substring(3, 5).toLowerCase() === "ex") {
                 // hide player spawn locations by default to sync with ui panel
                 renderer.visible = false;
@@ -39,14 +39,14 @@ export class BBSRoomRenderer extends LuxRoomRenderer {
 }
 
 class ModelRenderer extends LuxModelRenderer {
-    protected getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[], txa?: LuxTextureAnimation): LuxShapeRenderer {
+    protected getShapeRenderer(cache: GfxRenderCache, model: LuxModel, shape: LuxShape, materials: LuxMaterialInstance[]): LuxShapeRenderer {
         return new ShapeRenderer(cache, shape as BBSShape, model.scale, materials[shape.textureIndex], this.isSkybox, this.isBackground, this.animation ? model.skeleton!.bones.length : 0);
     }
 }
 
 class ShapeRenderer extends LuxShapeRenderer {
     constructor(cache: GfxRenderCache, shape: BBSShape, scale: number, material: LuxMaterialInstance, isSkybox: boolean, isBackground: boolean, boneCount: number = 0) {
-        super(cache, shape, scale, material, undefined, isSkybox, isBackground, boneCount);
+        super(cache, shape, scale, material, isSkybox, isBackground, boneCount);
     }
 
     protected setMegaStateFlags(shape: LuxShape): void {
