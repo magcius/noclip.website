@@ -41,6 +41,7 @@ export interface SceneDesc {
     name: string;
     createScene(device: GfxDevice, sceneContext: SceneContext): PromiseLike<SceneGfx>;
     hidden?: boolean;
+    startAtDefaultCamera?: boolean;
 }
 
 export interface SceneGroup {

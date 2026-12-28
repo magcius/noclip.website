@@ -216,6 +216,7 @@ class DataFetcherRequest {
 
 interface DataFetcherOptions {
     debugName?: string;
+    skipPersistentCache?: boolean;
     allow404?: boolean;
     abortedCallback?: AbortedCallback;
     /**
@@ -400,7 +401,7 @@ export class DataFetcher {
         if (this.aborted)
             throw new Error("Tried to fetch new data while aborted; should not happen");
 
-        const request = new DataFetcherRequest(this.cache, url, options);
+        const request = new DataFetcherRequest(options.skipPersistentCache ? null : this.cache, url, options);
         this.requests.push(request);
         request.ondone = () => {
             this.doneRequestCount++;

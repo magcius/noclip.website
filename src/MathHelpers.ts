@@ -748,9 +748,10 @@ export function randomRangeVec3(dst: vec3, range: number): void {
  * barycentric coordinates of intersection {@param barycentricOut}. Returns distance "t"
  * along the line.
  * 
+ * edgeTolerance is measured in barycentric coordinates.
  * From Christer Ericson's Realtime Collision Detection.
  */
-export function rayTriangleIntersect(barycentricOut: vec3 | null, p: ReadonlyVec3, dir: ReadonlyVec3, a: ReadonlyVec3, b: ReadonlyVec3, c: ReadonlyVec3): number {
+export function rayTriangleIntersect(barycentricOut: vec3 | null, p: ReadonlyVec3, dir: ReadonlyVec3, a: ReadonlyVec3, b: ReadonlyVec3, c: ReadonlyVec3, edgeTolerance = 0): number {
     const ab = vec3.sub(scratchVec3a, b, a);
     const ac = vec3.sub(scratchVec3b, c, a);
     // Compute triangle normal
@@ -766,13 +767,14 @@ export function rayTriangleIntersect(barycentricOut: vec3 | null, p: ReadonlyVec
         return 0.0;
 
     // Compute bary
+    const margin = d * edgeTolerance;
     const e = vec3.cross(scratchVec3c, ap, dir);
-    let v = vec3.dot(ac, e);
-    if (v < 0.0 || v > d)
+    let w = -vec3.dot(ab, e);
+    if (w < -margin || w > d + margin)
         return 0.0;
 
-    let w = -vec3.dot(ab, e);
-    if (w < 0.0 || v + w > d)
+    let v = vec3.dot(ac, e);
+    if (v < -margin || v + w > d + margin)
         return 0.0;
 
     const denom = 1.0 / d;

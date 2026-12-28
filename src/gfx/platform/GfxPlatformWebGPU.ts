@@ -1783,8 +1783,8 @@ class GfxImplP_WebGPU implements GfxSwapChain, GfxDevice {
             const mipLevel = firstMipLevel + i;
             destination.mipLevel = mipLevel;
 
-            const mipWidth = texture.width >>> mipLevel;
-            const mipHeight = texture.height >>> mipLevel;
+            const mipWidth = Math.max(1, texture.width >>> mipLevel);
+            const mipHeight = Math.max(1, texture.height >>> mipLevel);
 
             translateTexelCopyBufferLayout(size, layout, texture.pixelFormat, mipWidth, mipHeight);
             this.device.queue.writeTexture(destination, levelDatas[i] as GPUAllowSharedBufferSource, layout, size);
