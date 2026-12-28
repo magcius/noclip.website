@@ -1,0 +1,13 @@
+{
+    "extends": "../../tools/tsconfig",
+    "compilerOptions": {
+        "target": "es2022",
+        "lib": [
+            "es2022",
+            "dom"
+        ]
+    },
+    "include": [
+        "*.ts"
+    ]
+}
