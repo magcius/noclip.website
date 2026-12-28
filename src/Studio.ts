@@ -1271,6 +1271,8 @@ export class StudioPanel extends FloatingPanel {
 
     public timeline: Timeline;
     private timelineMode: TimelineMode = TimelineMode.Consolidated;
+    private copiedKeys: { track: KeyframeTrackType, key: Keyframe }[] = [];
+    private copiedMode: TimelineMode;
     private selectedTracks: number = KeyframeTrackType.allTracks;
 
     private scratchVec3a: vec3 = vec3.create();
@@ -3841,7 +3843,69 @@ export class StudioPanel extends FloatingPanel {
         }
     };
 
+    private copyKeyframes(): void {
+        const selected = this.timeline.selectedKeyframeIcons;
+        const start = Math.min(...selected.map(icon => icon.getT()));
+        this.copiedMode = this.timelineMode;
+        this.copiedKeys = [];
+        for (const icon of selected) {
+            for (const [track, key] of icon.keyframesMap)
+                this.copiedKeys.push({ track, key: { ...key, time: key.time - start } });
+        }
+        this.displayMessage('Copied keyframes.');
+    }
+
+    private pasteKeyframes(): void {
+        if (this.timelineMode < this.copiedMode) {
+            this.displayMessage('Switch back to the original track layout to paste these keyframes.');
+            return;
+        }
+
+        const start = this.timeline.getPlayheadTimeMs();
+        const end = start + Math.max(...this.copiedKeys.map(({ key }) => key.time));
+        if (end > this.timeline.getTimelineLengthMs() || (this.animation.loop && end >= this.timeline.getLastKeyframeTimeMs())) {
+            this.displayMessage('Move the playhead earlier to fit the copied keyframes.');
+            return;
+        }
+
+        const pasted = new Set<Keyframe>();
+        for (const { track, key } of this.copiedKeys) {
+            const dest = this.getTrackByType(this.animation, track);
+            const copy = { ...key, time: start + key.time };
+            dest.addKeyframe(copy);
+            pasted.add(copy);
+            if (this.animation.loop && copy.time === 0)
+                dest.keyframes[dest.keyframes.length - 1].value = copy.value;
+        }
+
+        this.reAddAllKeyframeIcons();
+        const indices = this.timeline.keyframeIcons.flatMap((icon, index) =>
+            pasted.has(icon.keyframesMap.values().next().value) ? [index] : []);
+        this.timeline.reselectKeyframes(indices);
+        this.onKeyframeIconSelected();
+        this.updatePreviewSteps();
+        if (this.livePreviewCheckbox.checked)
+            this.goToPreviewStepAtTime(start);
+        this.timeline.draw();
+        this.saveState();
+    }
+
     private handleGlobalInput = (ev: KeyboardEvent) => {
+        if ((ev.ctrlKey || ev.metaKey) && (ev.key === 'c' || ev.key === 'v')) {
+            if (ev.altKey || ev.shiftKey || ev.repeat || ev.defaultPrevented || !this.timeline.keyframeIcons.length
+                || this.studioCameraController.isAnimationPlaying || ev.target instanceof HTMLInputElement
+                || ev.target instanceof HTMLTextAreaElement || (ev.target instanceof HTMLElement && ev.target.isContentEditable))
+                return;
+
+            if (ev.key === 'c' && this.timeline.selectedKeyframeIcons.length) {
+                ev.preventDefault();
+                this.copyKeyframes();
+            } else if (ev.key === 'v' && this.copiedKeys.length) {
+                ev.preventDefault();
+                this.pasteKeyframes();
+            }
+            return;
+        }
         const canvasActive = document.activeElement === document.querySelector('canvas');
         if (ev.key === 'Delete' && this.timeline.selectedKeyframeIcons.length && !ev.repeat) {
             this.deleteSelectedKeyframeIcons();
