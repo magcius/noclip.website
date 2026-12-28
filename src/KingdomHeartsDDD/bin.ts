@@ -1,6 +1,5 @@
-import { mat4, ReadonlyMat4, vec3 } from "gl-matrix";
+import { mat4, vec3 } from "gl-matrix";
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { calcEulerAngleRotationFromSRTMatrix } from "../MathHelpers";
 import { LuxBone, LuxBoneChannel, LuxDataSet, LuxKeyframe, LuxMaterial, LuxModel, LuxModelInfo, LuxOLO, LuxOLOInstance, LuxPAM, LuxPMP, LuxPVD, LuxShape, LuxSkeletalAnimation, LuxTextureAnimation, LuxTXA, LuxTXAFrame } from "./lux";
 import { DreamDropCTRTFormat } from "./texture";
 
@@ -43,7 +42,6 @@ export interface DreamDropCTRT {
 }
 
 export interface DreamDropPMO extends LuxModel {
-    materials: LuxMaterial[];
     ctrts: DreamDropCTRT[];
 }
 
@@ -359,6 +357,7 @@ export class DreamDropParser {
         const opaqueShapes: DreamDropShape[] = Array(opaqueShapeCount);
         for (let i = 0; i < opaqueShapeCount; i++) {
             opaqueShapes[i] = this.parsePMOShape();
+            opaqueShapes[i].inFirstList = true;
         }
         if (opaqueShapeCount > 0) {
             this.offset += 24;
@@ -417,8 +416,7 @@ export class DreamDropParser {
                     m2[8], m2[9], m2[10], m2[11],
                     m2[12], m2[13], m2[14], m2[15]
                 );
-                const decomposedTransform = this.decomposeBoneTransform(transform);
-                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform, decomposedTransform };
+                bones[i] = { index, parentIndex, skinnedIndex, name: boneName, transform, inverseTransform };
             }
             skeleton = { skinnedBoneCount, skinWeightCount, bones };
         }
@@ -519,44 +517,53 @@ export class DreamDropParser {
         for (let i = 0; i < count; i++) {
             const name = this.getString(16);
             const textureName = this.getString(24);
-            this.offset += 8;
+            this.offset += 8; // u32 padding, u16 width, u16 height
             const animationCount = this.getShort();
             const defaultAnimationIndex = this.getShort();
             const animationOffset = this.getUint32();
 
             const ret = this.offset;
+            const ctrt = ctrts.find(t => t.name === textureName);
+            const data: ArrayBufferSlice[] = [];
+            const dataOffsets: number[] = [];
             const animations: LuxTextureAnimation[] = Array(animationCount);
             this.offset = animationOffset;
             for (let j = 0; j < animationCount; j++) {
                 const animationName = this.getString(16);
-                const flags = this.getUshort();
+                const loop = this.getShort();
                 const frameCount = this.getShort();
                 const frameOffset = this.getUint32();
 
                 const ret2 = this.offset;
-                const frames: LuxTXAFrame[] = [];
+                const frames: LuxTXAFrame[] = Array(frameCount);
                 this.offset = frameOffset;
                 for (let k = 0; k < frameCount; k++) {
                     const dataOffset = this.getUint32();
-                    const displayFrames = this.getShort();
-                    this.offset += 6;
-                    if (dataOffset === 0) {
-                        continue;
+                    const duration = this.getShort();
+                    const randomDuration = this.getUshort();
+                    this.offset += 2; // these are probably for lip syncing during cutscenes
+                    const blend = this.getByte() !== 0;
+                    this.offset += 1;
+
+                    // an offset of 0 shows the base texture
+                    let dataIndex = -1;
+                    if (dataOffset !== 0 && ctrt && dataOffset + ctrt.data.byteLength <= this.buffer.byteLength) {
+                        dataIndex = dataOffsets.indexOf(dataOffset);
+                        if (dataIndex === -1) {
+                            dataIndex = data.length;
+                            dataOffsets.push(dataOffset);
+                            data.push(this.buffer.slice(dataOffset, dataOffset + ctrt.data.byteLength));
+                        }
                     }
-                    const ctrt = ctrts.find(t => t.name === textureName);
-                    if (!ctrt || dataOffset + ctrt.data.byteLength > this.buffer.byteLength) {
-                        continue;
-                    }
-                    const data = this.buffer.slice(dataOffset, dataOffset + ctrt.data.byteLength);
-                    frames.push({ displayFrames, data });
+                    frames[k] = { dataIndex, duration, randomDuration, blend };
                 }
 
                 this.offset = ret2;
-                animations[j] = { name: animationName, frames, flags };
+                animations[j] = { name: animationName, frames, loopStart: Math.max(0, frameCount + loop) };
             }
 
             this.offset = ret;
-            txas[i] = { name, textureName, defaultAnimationIndex, animations };
+            txas[i] = { name, textureName, defaultAnimationIndex, animations, data };
         }
 
         return txas;
@@ -725,16 +732,6 @@ export class DreamDropParser {
             olos[i] = this.getString(4);
         }
         return { name, olos };
-    }
-
-    protected decomposeBoneTransform(transform: ReadonlyMat4): { scale: vec3, rotation: vec3, translation: vec3 } {
-        const scale = vec3.create();
-        const rotation = vec3.create();
-        const translation = vec3.create();
-        mat4.getScaling(scale, transform);
-        calcEulerAngleRotationFromSRTMatrix(rotation, transform);
-        mat4.getTranslation(translation, transform);
-        return { scale, rotation, translation };
     }
 
     protected getString(length?: number): string {
