@@ -32,6 +32,8 @@ import * as Scenes_KingdomHeartsIIFinalMix from './KingdomHearts2FinalMix/scenes
 import * as Scenes_Psychonauts from './psychonauts/scenes.js';
 import * as Scenes_DarkSouls from './DarkSouls/scenes.js';
 import * as Scenes_KatamariDamacy from './KatamariDamacy/scenes.js';
+import * as Scenes_Amplitude from './Amplitude/scenes.js';
+import * as Scenes_Frequency from './Frequency/scenes.js';
 import * as Scenes_PaperMario64 from './PaperMario64/scenes.js';
 import * as Scenes_Elebits from './rres/Scenes_Elebits.js';
 import * as Scenes_KirbysReturnToDreamLand from './rres/Scenes_KirbysReturnToDreamLand.js';
@@ -197,8 +199,10 @@ const sceneGroups: (string | SceneGroup)[] = [
     Scenes_PokemonSnap.sceneGroup,
     Scenes_Zelda_OcarinaOfTime.sceneGroup,
     "PlayStation 2",
+    Scenes_Amplitude.sceneGroup,
     Scenes_DragonQuest8.sceneGroup,
     Scenes_FFX.sceneGroup,
+    Scenes_Frequency.sceneGroup,
     Scenes_GTA.sceneGroup.iii,
     Scenes_KatamariDamacy.sceneGroup,
     Scenes_KingdomHearts.sceneGroup,
