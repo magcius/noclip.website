@@ -3,47 +3,49 @@ import { SceneGfx, ViewerRenderInput } from "../viewer";
 import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { buildGround, buildSky, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
-import { readMetalTexture, buildMobyInstances, buildMobys, buildSharedMobys, SpyroMobyModel } from "./bin_moby";
+import { parseModelRecords, parseMobyRecords, parseSharedModelRecords } from "./bin/moby";
+import { buildMobyInstances, buildMobyModels, decodeReflection, SpyroMobyModel } from "./moby";
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { SpyroLevelData, SpyroRenderer } from "./render";
+import { SpyroLevelData, SpyroLevelRenderer } from "./render";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
 import { GfxRenderInstList } from "../gfx/render/GfxRenderInstManager";
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers";
-import { Checkbox, COOL_BLUE_COLOR, Panel, RENDER_HACKS_ICON } from "../ui";
+import { Checkbox, COOL_BLUE_COLOR, Panel, RadioButtons, RENDER_HACKS_ICON } from "../ui";
 import { FakeTextureHolder, TextureHolder } from "../TextureHolder";
 import { CameraController } from "../Camera";
 import { Color, colorNewFromRGBA } from "../Color";
-import { parseTextureRecords } from "./bin_texture";
-import { buildVRAM, decodeTextures, SpyroTextureData, SpyroVRAM } from "./texture";
+import { parseTextureRecords } from "./bin/texture";
+import { buildVRAM, decodeTextures, SpyroTextureData } from "./texture";
 
-// Credit to https://github.com/TheMobyCollective/spyro-1 for most of the moby parsing, some of the shader values and some advanced rendering logic
+// Credit to https://github.com/TheMobyCollective/spyro-1 for some of the moby parsing, shader values and advanced rendering logic
 // Credit to "Spyro World Viewer" by Kly_Men_COmpany for the initial level ground parsing and reverse-engineering work
 
 /*
+Known issues
+
+A few textures in sublevels in S3 have incomplete high-res versions. This is a problem in the game too
+    I might put in a toggleable fix later on that just re-implements the previous fix of restricting these to low-res only
+
 TODO
 
 Do more spot checking for water detection and transparency modes. It should be mostly right, aside from the opinionated wave animation
+    Fish in the spooky swamp boss sublevel looks like a ghost?
 Cleanup which moby instances are visible by default and which animations are played
     These will be opinionated and can be partially disabled with a toggle
 Investigate mobys that have more than one model like the butterfly bottles or thieves with eggs
-
-Spyro 2
-    Stray geometry with scrolling texture in Shady Oasis (???)
-
-Spyro 3
-    Investigate why some sublevel mobys don't have instances (runtime created?)
+Fix color changes to mobys, i.e. thieves and gem chests
+Implement rest of blend states (actually used anywhere?)
+Proper level data, scene, etc. data hierarchy
+Stray geometry with scrolling texture in shady oasis (???)
 
 Nice to have
 
-Runtime color changes to mobys. Would need to approximate them, at best. Examples are the gem chests and flight level arches in S1
-Remove hardcoded tile scrolling and read from level data (tile indices and speed)
-    Scrolling may be per-part rather than per-texture, since it's possible, but rare, for two parts to be scrolling/not scrolling and share a texture
+Remove hardcoded tile scrolling and read from scene data
 Animated textures such as the supercharge panels
 Look into removing the hardcoded water animation and read from level data (if it's even there, it might be runtime instead)
 Misc level effects, such as vertex color "shimmering" under water sections in S2/S3 (also in Dark Hollow in S1) and lava movement
 Optional weather effects, such as the snow falling in S3 Super Bonus Round
-Have an option to visualize the collision data (as a wireframe maybe?)
-    This is a huge part of the level subfiles. The format has been somewhat deciphered in old forum posts
+Have an option to visualize the collision data
 Have an option to simulate the game's LOD system
     Currently there is just a toggle for high and low LOD ground parts (referred to as MDL and LOD respectively)
     It's deceptively complicated and may not be worth the effort and performance cost (ironically) with modern rendering techniques
@@ -63,12 +65,12 @@ class Renderer implements SceneGfx {
     public textureHolder: TextureHolder;
     private renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
-    private levelRenderer: SpyroRenderer;
+    private levelRenderer: SpyroLevelRenderer;
     private clearColor: Color;
 
     constructor(device: GfxDevice, data: SpyroLevelData) {
         this.renderHelper = new GfxRenderHelper(device);
-        this.levelRenderer = new SpyroRenderer(this.renderHelper.renderCache, data);
+        this.levelRenderer = new SpyroLevelRenderer(this.renderHelper.renderCache, data);
         const [r, g, b] = data.sky.backgroundColor;
         this.clearColor = colorNewFromRGBA(r / 255, g / 255, b / 255);
         const textures = [...this.levelRenderer.textures, ...this.levelRenderer.mobyRenderer.textures];
@@ -115,6 +117,23 @@ class Renderer implements SceneGfx {
                 this.levelRenderer.mobyRenderer.visible = showMobys.checked;
             };
             panel.contents.appendChild(showMobys.elem);
+        }
+
+        if (this.levelRenderer.mobyRenderer.hasHiddenMobys()) {
+            const showHidden = new Checkbox("Show hidden mobys", this.levelRenderer.mobyRenderer.showHidden);
+            showHidden.onchanged = () => {
+                this.levelRenderer.mobyRenderer.showHidden = showHidden.checked;
+            };
+            panel.contents.appendChild(showHidden.elem);
+        }
+
+        if (this.levelRenderer.mobyRenderer.hasDifficulties()) {
+            const difficulty = new RadioButtons("Difficulty", ["Easy", "Normal", "Hard"]);
+            difficulty.setSelectedIndex(this.levelRenderer.mobyRenderer.difficulty);
+            difficulty.onselectedchange = () => {
+                this.levelRenderer.mobyRenderer.difficulty = difficulty.selectedIndex;
+            };
+            panel.contents.appendChild(difficulty.elem);
         }
 
         if (this.levelRenderer.portalRenderer !== null) {
@@ -168,7 +187,7 @@ class LevelDesc implements SceneDesc {
     public async createScene(device: GfxDevice, context: SceneContext): Promise<SceneGfx> {
         const levelFile = await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf${this.subfileID}.bin`);
         const rawData = this.parseLevelData(levelFile);
-        const mobyInstances = buildMobyInstances(rawData.mobyInstances, this.gameNumber);
+        const mobyRecords = parseMobyRecords(rawData.mobyInstances, this.gameNumber);
         const vram = buildVRAM(rawData.vram, rawData.vramImages);
         if (this.gameNumber === 2) {
             vram.applyFontStripFix();
@@ -189,17 +208,18 @@ class LevelDesc implements SceneDesc {
         let mobyModels = new Map<number, SpyroMobyModel>();
         let sharedMobyModels = new Map<number, SpyroMobyModel>();
         let metalTexture: SpyroTextureData | null = null;
-        if (mobyInstances.length > 0 && isStandardLevel) {
-            mobyModels = buildMobys(levelFile, vram, this.gameNumber);
-            metalTexture = readMetalTexture(levelFile, vram, this.gameNumber);
+        if (mobyRecords.length > 0 && isStandardLevel) {
+            mobyModels = buildMobyModels(parseModelRecords(rawData.modelTable, this.gameNumber), vram, this.gameNumber);
+            metalTexture = decodeReflection(vram, rawData.reflection);
             if (this.gameNumber === 1) {
                 const shared = await context.dataShare.ensureObject(`Spyro${this.gameNumber}/SharedMobyModels`, async () => {
-                    return new SharedMobyModels(buildSharedMobys(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)));
+                    return new SharedMobyModels(buildMobyModels(parseSharedModelRecords(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)), null, 1));
                 });
                 sharedMobyModels = shared.models;
             }
         }
 
+        const mobyInstances = buildMobyInstances(mobyRecords, new Map([...sharedMobyModels, ...mobyModels]), this.gameNumber);
         return new Renderer(device, { ground, textures, sky, portals: rawData.portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
     }
 }
@@ -222,7 +242,7 @@ class S3Level extends LevelDesc {
     }
 }
 
-// all subfile/level ids are 1-based from the NTSC versions and v1.1 of Spyro 3
+// all subfile/level ids are 1-based from the NTSC versions
 const sceneDescs = [
     "Artisans",
     new S1Level(11, "Artisans"),

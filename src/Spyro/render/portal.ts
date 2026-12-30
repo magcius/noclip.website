@@ -1,18 +1,18 @@
 import { mat4, vec3, vec4 } from "gl-matrix";
-import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
-import { AABB } from "../Geometry";
-import { setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
-import { GfxChannelWriteMask, GfxCompareMode, GfxDevice, GfxMegaStateDescriptor, GfxSamplerDescriptor, GfxStencilOp } from "../gfx/platform/GfxPlatform";
-import { GfxProgram } from "../gfx/platform/GfxPlatformImpl";
-import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
-import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } from "../gfx/render/GfxRenderInstManager";
-import { clamp, getMatrixTranslation } from "../MathHelpers";
-import { Destroyable } from "../SceneBase";
-import { ViewerRenderInput } from "../viewer";
-import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "./bin";
-import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh, SpyroTexture } from "./render";
-import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
-import { SpyroBlendMode } from "./bin_texture";
+import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../../Camera";
+import { AABB } from "../../Geometry";
+import { setAttachmentStateSimple } from "../../gfx/helpers/GfxMegaStateDescriptorHelpers";
+import { GfxChannelWriteMask, GfxCompareMode, GfxDevice, GfxMegaStateDescriptor, GfxSamplerDescriptor, GfxStencilOp } from "../../gfx/platform/GfxPlatform";
+import { GfxProgram } from "../../gfx/platform/GfxPlatformImpl";
+import { GfxRenderCache } from "../../gfx/render/GfxRenderCache";
+import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } from "../../gfx/render/GfxRenderInstManager";
+import { clamp, getMatrixTranslation } from "../../MathHelpers";
+import { Destroyable } from "../../SceneBase";
+import { ViewerRenderInput } from "../../viewer";
+import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "../bin";
+import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh, SpyroTexture } from "../render";
+import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
+import { SpyroBlendMode } from "../bin/texture";
 
 const enum Step {
     STENCIL,
@@ -22,34 +22,6 @@ const enum Step {
     DEPTH,
     COUNT
 }
-
-const MEGA_STATE_STENCIL: Partial<GfxMegaStateDescriptor> = { depthWrite: false, stencilCompare: GfxCompareMode.Always, stencilWrite: true, stencilPassOp: GfxStencilOp.Replace };
-const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false, stencilCompare: GfxCompareMode.Equal };
-const MEGA_STATE_UNDER: Partial<GfxMegaStateDescriptor> = { stencilCompare: GfxCompareMode.NotEqual };
-const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimple({ depthWrite: true }, { channelWriteMask: GfxChannelWriteMask.None });
-const PLANE_TOLERANCE = 0.5;
-const FADE_START = 768;
-const FADE_END = 1024;
-const EDGE_ON_MIN = 64 / 4096;
-const EDGE_ON_MAX = 1983 / 4096;
-const PLANE_MIN_DISTANCE = 10;
-const SCREEN_NEAR = -2047 / 16;
-const SCREEN_RANGE = 2688;
-const SCREEN_FADE_START = 1024;
-const SCREEN_FADE_END = 1280;
-const SCREEN_FADE_MAX = 4095 / 4096;
-const SHIMMER_BASE = 224;
-const SHIMMER_AMPLITUDE = 16;
-const SHIMMER_BLUE = 192;
-const SCREEN_CENTER_X = 256;
-const SCREEN_CENTER_Y = 120;
-const SCREEN_SCALE_X = 341;
-const SCREEN_SCALE_Y = 213;
-const SCRATCH_VIEW = mat4.create();
-const SCRATCH_SCREEN = mat4.create();
-const SCRATCH_CAMERA = vec3.create();
-const SCRATCH_FILL = vec4.create();
-const SCRATCH_SKY = vec4.create();
 
 interface Triangle {
     origin: number[];
@@ -88,6 +60,34 @@ interface Draw {
     outlineCount: number;
     depthKey: number;
 }
+
+const MEGA_STATE_STENCIL: Partial<GfxMegaStateDescriptor> = { depthWrite: false, stencilCompare: GfxCompareMode.Always, stencilWrite: true, stencilPassOp: GfxStencilOp.Replace };
+const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false, stencilCompare: GfxCompareMode.Equal };
+const MEGA_STATE_UNDER: Partial<GfxMegaStateDescriptor> = { stencilCompare: GfxCompareMode.NotEqual };
+const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimple({ depthWrite: true }, { channelWriteMask: GfxChannelWriteMask.None });
+const PLANE_TOLERANCE = 0.5;
+const FADE_START = 768;
+const FADE_END = 1024;
+const EDGE_ON_MIN = 64 / 4096;
+const EDGE_ON_MAX = 1983 / 4096;
+const PLANE_MIN_DISTANCE = 10;
+const SCREEN_NEAR = -2047 / 16;
+const SCREEN_RANGE = 2688;
+const SCREEN_FADE_START = 1024;
+const SCREEN_FADE_END = 1280;
+const SCREEN_FADE_MAX = 4095 / 4096;
+const SHIMMER_BASE = 224;
+const SHIMMER_AMPLITUDE = 16;
+const SHIMMER_BLUE = 192;
+const SCREEN_CENTER_X = 256;
+const SCREEN_CENTER_Y = 120;
+const SCREEN_SCALE_X = 341;
+const SCREEN_SCALE_Y = 213;
+const SCRATCH_VIEW = mat4.create();
+const SCRATCH_SCREEN = mat4.create();
+const SCRATCH_CAMERA = vec3.create();
+const SCRATCH_FILL = vec4.create();
+const SCRATCH_SKY = vec4.create();
 
 function getSortKey(index: number, step: Step): number {
     return makeSortKey(GfxRendererLayer.OPAQUE + 2, index * Step.COUNT + step);

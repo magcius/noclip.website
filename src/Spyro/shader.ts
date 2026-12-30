@@ -1,6 +1,6 @@
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary";
 import { DeviceProgram } from "../Program";
-import { SpyroBlendMode } from "./bin_texture";
+import { SpyroBlendMode } from "./bin/texture";
 import type { SpyroTexture } from "./render";
 
 export const enum SpyroShaderFlags {
@@ -19,7 +19,9 @@ export const enum SpyroShaderFlags {
     METAL_POLAR = 1 << 11,
     SPECULAR_BACK = 1 << 12,
     FADE = 1 << 13,
-    ENV_MAP = 1 << 14
+    ENV_MAP = 1 << 14,
+    SPECULAR_PAIR_2 = 1 << 15,
+    MATERIAL = 1 << 16
 }
 
 const SHADER_DEFINES: [SpyroShaderFlags, string][] = [
@@ -37,7 +39,9 @@ const SHADER_DEFINES: [SpyroShaderFlags, string][] = [
     [SpyroShaderFlags.METAL_POLAR, "METAL_POLAR"],
     [SpyroShaderFlags.SPECULAR_BACK, "SPECULAR_BACK"],
     [SpyroShaderFlags.FADE, "FADE"],
-    [SpyroShaderFlags.ENV_MAP, "ENV_MAP"]
+    [SpyroShaderFlags.ENV_MAP, "ENV_MAP"],
+    [SpyroShaderFlags.SPECULAR_PAIR_2, "SPECULAR_PAIR_2"],
+    [SpyroShaderFlags.MATERIAL, "MATERIAL"]
 ];
 const ENV_RADIUS = [
     128, 127, 127, 126, 125, 125, 124, 124, 123, 122, 122, 121, 120, 120, 119, 118, 118, 117, 117, 116, 115, 115, 114, 113, 113, 112,
@@ -85,7 +89,7 @@ layout(std140) uniform ub_SceneParams {
 layout(std140) uniform ub_MobyParams {
     vec4 u_SpriteRight;
     vec4 u_SpriteUp;
-    vec4 u_ShinyLight[3];
+    vec4 u_ShinyLight[4];
     vec4 u_CameraPos;
 };
 
@@ -93,10 +97,14 @@ layout(std140) uniform ub_DrawParams {
     Mat4x4 u_Model;
     vec4 u_ShinyBase;
     vec4 u_ShinyHigh;
+    vec4 u_ShinyBase2;
+    vec4 u_ShinyHigh2;
+    vec4 u_Material;
     float u_Blend;
     float u_MetalPhase;
     float u_SpriteScale;
     float u_ShinyLightIndex;
+    float u_MaterialLimit;
 };
 #endif
 
@@ -106,7 +114,7 @@ varying vec3 v_Color;
 #ifdef TEXTURED
 varying vec2 v_UV;
 #endif
-#ifdef SPECULAR
+#if defined(SPECULAR) || defined(MATERIAL)
 varying vec3 v_WorldPos;
 #endif
 #ifdef METAL
@@ -143,7 +151,7 @@ void main() {
     vec3 modelPos = mix(a_Position, a_PositionNext, u_Blend);
     pos = (UnpackMatrix(u_Model) * vec4(modelPos, 1.0)).xyz;
 #endif
-#ifdef SPECULAR
+#if defined(SPECULAR) || defined(MATERIAL)
     v_WorldPos = pos;
 #endif
 #ifdef METAL
@@ -185,7 +193,7 @@ const float SHINY_KNEE = 1472.0 / 2032.0;
 #endif
 
 void main() {
-#ifdef SPECULAR
+#if defined(SPECULAR) || defined(MATERIAL)
     vec3 normal = normalize(cross(dFdx(v_WorldPos), dFdy(v_WorldPos)));
     if (dot(normal, u_CameraPos.xyz - v_WorldPos) < 0.0) {
         normal = -normal;
@@ -194,7 +202,21 @@ void main() {
         normal = -normal;
     #endif
     float light = dot(u_ShinyLight[int(u_ShinyLightIndex)].xyz, normal);
-    vec3 color = clamp(u_ShinyBase.rgb + u_ShinyHigh.rgb * light + u_ShinyHigh.a * max(0.0, light - SHINY_KNEE), 0.0, 1.0);
+#endif
+#ifdef MATERIAL
+    float gain = u_Material.a * light * 127.0 / 8.0;
+    vec3 color = u_Material.rgb * 255.0 + gain;
+    if (u_MaterialLimit > 0.0) {
+        color += max(0.0, 2.0 * (gain - 8.0 * u_MaterialLimit));
+    }
+    color = clamp(color / 255.0, 0.0, 1.0);
+#elif defined(SPECULAR)
+    #ifdef SPECULAR_PAIR_2
+        vec4 base = u_ShinyBase2, high = u_ShinyHigh2;
+    #else
+        vec4 base = u_ShinyBase, high = u_ShinyHigh;
+    #endif
+    vec3 color = clamp(base.rgb + high.rgb * light + high.a * max(0.0, light - SHINY_KNEE), 0.0, 1.0);
 #else
     vec3 color = v_Color;
 #endif

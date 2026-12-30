@@ -1,5 +1,5 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { parseVRAMImage, SpyroBlendMode, SpyroTextureRecord, SpyroVRAMImage } from "./bin_texture";
+import { parseVRAMImage, SpyroBlendMode, SpyroTextureRecord, SpyroVRAMImage } from "./bin/texture";
 
 export const SPYRO_POSITION_SCALE = 1.0 / 16.0;
 const PORTAL_DEPTH_OFFSET = 1344;
@@ -8,7 +8,6 @@ const EMPTY_ARRAYBUFFERSLICE = new ArrayBufferSlice(new Uint8Array().buffer);
 const UV_CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]]; // TL, TR, BR, BL
 const UV_ROTATIONS = [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((j) => UV_CORNERS[(j + r) & 3]));
 const UV_UNTEXTURED = [[0, 0], [0, 0], [0, 0], [0, 0]];
-const S1_NO_TEXTURE = 0xFF;
 
 interface Polygon {
     vertices: number[];
@@ -45,6 +44,22 @@ export interface SpyroMDLPolygon extends Polygon {
     depthBias: number;
 }
 
+interface ClassTableEntry {
+    index: number;
+    offset: number;
+    classId: number;
+}
+
+export interface SpyroModelTable {
+    data: ArrayBufferSlice;
+    classes: ClassTableEntry[];
+}
+
+export interface SpyroReflection {
+    page: number;
+    clut: number;
+}
+
 export interface SpyroLevelRawData {
     vram: ArrayBufferSlice;
     vramImages: SpyroVRAMImage[];
@@ -53,6 +68,8 @@ export interface SpyroLevelRawData {
     sky: ArrayBufferSlice;
     mobyInstances: ArrayBufferSlice;
     portals: SpyroPortal[];
+    modelTable: SpyroModelTable;
+    reflection: SpyroReflection;
 }
 
 export const enum SpyroPortalMode {
@@ -214,7 +231,7 @@ function buildSkyPart(data: DataView, offset: number, gameNumber: number): SkyPa
     offset += vertexCount * 4;
 
     // colors (4)
-    const clut = readColors(data, offset, colorCount);
+    const clut = parseColors(data, offset, colorCount);
     offset += colorCount * 4;
 
     // polygons (8 for s1, s2/s3 is variable size)
@@ -271,7 +288,7 @@ function buildSkyPart(data: DataView, offset: number, gameNumber: number): SkyPa
     return { vlut, clut, polygons };
 }
 
-function readPortals(subfile2: Parser): SpyroPortal[] {
+function parsePortals(subfile2: Parser): SpyroPortal[] {
     const portals: SpyroPortal[] = [];
     const portalCount = subfile2.getUint32();
     for (let i = 0; i < portalCount; i++) {
@@ -289,7 +306,7 @@ function readPortals(subfile2: Parser): SpyroPortal[] {
     return portals;
 }
 
-function readPortals2(data: ArrayBufferSlice): SpyroPortal[] {
+function parsePortals2(data: ArrayBufferSlice): SpyroPortal[] {
     const portals: SpyroPortal[] = [];
     if (data.byteLength < 4) {
         return portals;
@@ -310,15 +327,15 @@ function readPortals2(data: ArrayBufferSlice): SpyroPortal[] {
             const d = v - center[k];
             return (v + Math.sign(d) * (Math.abs(d) >> 6)) * SPYRO_POSITION_SCALE;
         }));
-        const sky = readPortalSky2(view, view.getUint32(offs + 0x3C, true) - 4);
+        const sky = parsePortalSky2(view, view.getUint32(offs + 0x3C, true) - 4);
         const depthPoint = center.map((v) => v * SPYRO_POSITION_SCALE);
         portals.push({ mode: SpyroPortalMode.SCREEN, points, sky, depthPoint, doubleSided: view.getUint8(offs + 0x41) === 1 });
     }
     return portals;
 }
 
-function readPortalSky2(view: DataView, offset: number): SpyroSky {
-    const backgroundColor = readColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
+function parsePortalSky2(view: DataView, offset: number): SpyroSky {
+    const backgroundColor = parseColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
     offset += 0x3C;
     const vertexCount = view.getUint32(offset, true);
     const vertexOffset = offset + view.getUint32(offset + 4, true);
@@ -328,7 +345,7 @@ function readPortalSky2(view: DataView, offset: number): SpyroSky {
         const x = view.getInt16(vertexOffset + i * 4, true);
         vlut[i] = [x / 32, 0, ((w - x) >> 16) / 32];
     }
-    const clut = readColors(view, offset + view.getUint32(offset + 12, true), view.getUint32(offset + 8, true));
+    const clut = parseColors(view, offset + view.getUint32(offset + 12, true), view.getUint32(offset + 8, true));
     const polyCount = view.getUint32(offset + 16, true);
     const polyOffset = offset + view.getUint32(offset + 20, true);
     const polygons: Polygon[] = Array(polyCount);
@@ -342,7 +359,34 @@ function readPortalSky2(view: DataView, offset: number): SpyroSky {
     return { backgroundColor, parts: [{ vlut, clut, polygons }] };
 }
 
-export function readColors(data: DataView, offset: number, count: number): number[][] {
+function parseModelTable(data: ArrayBufferSlice, baseOffset: number, gameNumber: number): SpyroModelTable {
+    const view = data.createDataView();
+    const classes = baseOffset + 64 * 4;
+    const entries: ClassTableEntry[] = [];
+    for (let index = 0; index < 64; index++) {
+        const offset = view.getInt32(baseOffset + index * 4, true);
+        const classId = view.getUint16(classes + index * 2, true);
+        if (index > 0 && (offset <= 0 || (gameNumber !== 1 && classId === 0))) {
+            break;
+        }
+        entries.push({ index, offset, classId });
+    }
+    return { data, classes: entries };
+}
+
+function parseReflection(scene: ArrayBufferSlice, gameNumber: number): SpyroReflection {
+    if (scene.byteLength < 0x86 + 2) {
+        return { page: 0, clut: 0 };
+    }
+    const data = scene.createDataView();
+    if (gameNumber === 1) {
+        return { page: data.getUint16(0x86, true), clut: data.getUint16(0x82, true) };
+    }
+    const word = data.getUint32([0, 0x10, 0x14][gameNumber - 1], true);
+    return { page: word & 0xFFFF, clut: word >>> 16 };
+}
+
+export function parseColors(data: DataView, offset: number, count: number): number[][] {
     const colors: number[][] = Array(count);
     for (let i = 0; i < count; i++, offset += 4) {
         colors[i] = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2)];
@@ -407,7 +451,7 @@ export function buildGround(data: DataView, textures: SpyroTextureRecord[], game
         offset += header.lodVertexCount * 4;
 
         // LOD colors (4)
-        const clutLOD = readColors(data, offset, header.lodColorCount);
+        const clutLOD = parseColors(data, offset, header.lodColorCount);
         offset += header.lodColorCount * 4;
 
         // LOD polys (8)
@@ -450,7 +494,7 @@ export function buildGround(data: DataView, textures: SpyroTextureRecord[], game
         offset += header.mdlVertexCount * 4;
 
         // MDL colors (4)
-        const clut = readColors(data, offset, header.mdlColorCount);
+        const clut = parseColors(data, offset, header.mdlColorCount);
         offset += header.mdlColorCount * 4;
 
         // MID colors (4)
@@ -471,7 +515,7 @@ export function buildGround(data: DataView, textures: SpyroTextureRecord[], game
 
             let textureIndex: number | null = textureByte & 127;
             let blendMode = SpyroBlendMode.OPAQUE;
-            if (gameNumber === 1 && textureByte === S1_NO_TEXTURE) {
+            if (gameNumber === 1 && textureByte === 0xFF) {
                 textureIndex = null;
             } else if (textureIndex >= textures.length) {
                 continue;
@@ -528,7 +572,7 @@ export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): Spyro
     const sky = subfile2.readSection();
     let portals: SpyroPortal[] = [];
     if (isStandard) {
-        portals = readPortals(subfile2);
+        portals = parsePortals(subfile2);
         // particle effect section
         // sound effect section
     }
@@ -556,7 +600,9 @@ export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): Spyro
 
     // any subfiles beyond 4 are related to dragon statues, majority of data is their voice lines
 
-    return { vram, vramImages: [], textureTable, ground, sky, mobyInstances, portals };
+    const modelTable = parseModelTable(data, 0x50, 1);
+    const reflection = parseReflection(file.getSubfile(3), 1);
+    return { vram, vramImages: [], textureTable, ground, sky, mobyInstances, portals, modelTable, reflection };
 }
 
 export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelNumber: number, isFlyover: boolean): SpyroLevelRawData {
@@ -584,6 +630,8 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
     let ground = EMPTY_ARRAYBUFFERSLICE;
     let sky = EMPTY_ARRAYBUFFERSLICE;
     let mobyInstances = EMPTY_ARRAYBUFFERSLICE;
+    let modelTable: SpyroModelTable | null = null;
+    let reflection: SpyroReflection | null = null;
 
     const subfile2 = new Parser(file.getSubfile(1));
     const textureTable = subfile2.readSection();
@@ -606,7 +654,7 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
     sky = subfile2.readSection();
     let portals: SpyroPortal[] = [];
     if (levelNumber === 0 && !isFlyover) {
-        portals = readPortals2(subfile2.readSection());
+        portals = parsePortals2(subfile2.readSection());
     }
     // some other stuff like particle and sound effects, egg names in s3
 
@@ -617,7 +665,8 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
         if (sf.byteLength > 0) {
             const subfile = new Parser(sf);
             subfile.skipSection();
-            subfile.skip(384);
+            modelTable = parseModelTable(sf.subarray(4), subfile.offset - 4, gameNumber);
+            subfile.skip(64 * 6);
             ground = subfile.readSection();
             subfile.skipSection();
             subfile.skipSection();
@@ -634,6 +683,7 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
         const i = [5, 7, 9][levelNumber - 1];
         const sf = file.getSubfile(i);
         if (sf.byteLength > 0) {
+            reflection = parseReflection(sf, gameNumber);
             const subfile = new Parser(sf);
             subfile.skip(48);
             const skySection = subfile.readSection();
@@ -695,5 +745,11 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
         }
     }
 
-    return { vram, vramImages, textureTable, ground, sky, mobyInstances, portals };
+    if (modelTable === null) {
+        modelTable = parseModelTable(data, [0x40, 0xA0][gameNumber - 2], gameNumber);
+    }
+    if (reflection === null) {
+        reflection = parseReflection(file.getSubfile(3), gameNumber);
+    }
+    return { vram, vramImages, textureTable, ground, sky, mobyInstances, portals, modelTable: modelTable, reflection };
 }

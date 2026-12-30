@@ -1,5 +1,5 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { unpackCLUT, unpackPage, SpyroTextureRecord, SpyroBitDepth, SpyroTexturePage, SpyroTextureHeader, VRAM_IMAGE_WIDTH, VRAM_IMAGE_X, SpyroVRAMImage } from "./bin_texture";
+import { unpackCLUT, unpackPage, SpyroTextureRecord, SpyroBitDepth, SpyroTexturePage, SpyroTextureHeader, VRAM_IMAGE_WIDTH, VRAM_IMAGE_X, SpyroVRAMImage } from "./bin/texture";
 
 const TEXEL_ALPHA_TRANSPARENT = 0;
 const TEXEL_ALPHA_STP = 128;

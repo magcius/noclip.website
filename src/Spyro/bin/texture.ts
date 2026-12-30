@@ -52,7 +52,7 @@ export interface SpyroVRAMImage {
     pixels: Uint16Array;
 }
 
-function readHeaders(data: DataView, offset: number, count: number): SpyroTextureHeader[] {
+function parseHeaders(data: DataView, offset: number, count: number): SpyroTextureHeader[] {
     const headers: SpyroTextureHeader[] = [];
     for (let i = 0; i < count; i++) {
         const o = offset + i * 8;
@@ -115,13 +115,13 @@ export function parseTextureRecords(data: DataView, gameNumber: number): SpyroTe
     if (gameNumber === 1) {
         const nearStart = 4 + count * 2 * 8;
         for (let i = 0; i < count; i++) {
-            const far = readHeaders(data, 4 + i * 2 * 8, 2);
-            const near = readHeaders(data, nearStart + i * 21 * 8, 21);
+            const far = parseHeaders(data, 4 + i * 2 * 8, 2);
+            const near = parseHeaders(data, nearStart + i * 21 * 8, 21);
             textures.push(buildRecord(far, far[1], near.slice(1, 5), near.slice(5), gameNumber));
         }
     } else {
         for (let i = 0; i < count; i++) {
-            const headers = readHeaders(data, 4 + i * 48, 6);
+            const headers = parseHeaders(data, 4 + i * 48, 6);
             textures.push(buildRecord([headers[0]], headers[1], headers.slice(2), [], gameNumber));
         }
     }
