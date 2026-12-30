@@ -13,7 +13,8 @@ import { Checkbox, COOL_BLUE_COLOR, Panel, RENDER_HACKS_ICON } from "../ui";
 import { FakeTextureHolder, TextureHolder } from "../TextureHolder";
 import { CameraController } from "../Camera";
 import { Color, colorNewFromRGBA } from "../Color";
-import { buildRawTextures, SpyroTextureData } from "./texture";
+import { parseTextureRecords } from "./bin_texture";
+import { buildVRAM, decodeTextures, SpyroTextureData, SpyroVRAM } from "./texture";
 
 // Credit to https://github.com/TheMobyCollective/spyro-1 for most of the moby parsing, some of the shader values and some advanced rendering logic
 // Credit to "Spyro World Viewer" by Kly_Men_COmpany for the initial level ground parsing and reverse-engineering work
@@ -21,7 +22,6 @@ import { buildRawTextures, SpyroTextureData } from "./texture";
 /*
 TODO
 
-More thoroughly check texture rotation permutations, SWV has some of them wrong. Annoying to check since they're so rare
 Do more spot checking for water detection and transparency modes. It should be mostly right, aside from the opinionated wave animation
 Cleanup which moby instances are visible by default and which animations are played
     These will be opinionated and can be partially disabled with a toggle
@@ -31,15 +31,6 @@ Spyro 2
     Stray geometry with scrolling texture in Shady Oasis (???)
 
 Spyro 3
-    Figure out how some sublevels' textures have their COR versions loaded into VRAM
-        Apparently COR textures that only appear in sublevels (as opposed to both itself and the parent level)
-        won't have their data loaded into VRAM until you actually go into the sublevel itself. The tile headers
-        are correctly parsed, so it's not an issue with parsing or other texture logic (the VRAM it's pointing to is garbage).
-        For now, the workaround is to just use only their lower-resolution versions. I can only assume that somewhere in either of the
-        sublevel's sub-subfiles, there's additional VRAM data. It's loaded in the lower left section of the right half
-        when viewing the VRAM in an emulator (enter/leave the manta ray sublevel in desert ruins for an obvious example with
-        the water surface texture). The level files aren't big enough to have multiple copies of the entire image VRAM,
-        so it's not a complete overwrite
     Investigate why some sublevel mobys don't have instances (runtime created?)
 
 Nice to have
@@ -168,11 +159,7 @@ class LevelDesc implements SceneDesc {
             case 1:
                 return parseSubfile(levelFile, this.subfileID >= 11 && this.subfileID <= 79);
             case 2:
-                {
-                    const levelData = parseSubfile2(levelFile, 2, 0, this.subfileID >= 188);
-                    levelData.vram.applyFontStripFix();
-                    return levelData;
-                }
+                return parseSubfile2(levelFile, 2, 0, this.subfileID >= 188);
             default:
                 return parseSubfile2(levelFile, 3, this.sublevelID, this.subfileID >= 184);
         }
@@ -182,8 +169,13 @@ class LevelDesc implements SceneDesc {
         const levelFile = await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf${this.subfileID}.bin`);
         const rawData = this.parseLevelData(levelFile);
         const mobyInstances = buildMobyInstances(rawData.mobyInstances, this.gameNumber);
-        const textures = buildRawTextures(rawData.vram, rawData.textureTable.createDataView(), this.gameNumber, this.subfileID, this.sublevelID);
-        const ground = buildGround(rawData.ground.createDataView(), textures, this.gameNumber, this.subfileID);
+        const vram = buildVRAM(rawData.vram, rawData.vramImages);
+        if (this.gameNumber === 2) {
+            vram.applyFontStripFix();
+        }
+        const textureRecords = parseTextureRecords(rawData.textureTable.createDataView(), this.gameNumber);
+        const textures = decodeTextures(vram, textureRecords);
+        const ground = buildGround(rawData.ground.createDataView(), textureRecords, this.gameNumber, this.subfileID);
         const sky = buildSky(rawData.sky.createDataView(), this.gameNumber);
 
         // temp restrict mobys to standard levels
@@ -198,8 +190,8 @@ class LevelDesc implements SceneDesc {
         let sharedMobyModels = new Map<number, SpyroMobyModel>();
         let metalTexture: SpyroTextureData | null = null;
         if (mobyInstances.length > 0 && isStandardLevel) {
-            mobyModels = buildMobys(levelFile, rawData.vram, this.gameNumber);
-            metalTexture = readMetalTexture(levelFile, rawData.vram, this.gameNumber);
+            mobyModels = buildMobys(levelFile, vram, this.gameNumber);
+            metalTexture = readMetalTexture(levelFile, vram, this.gameNumber);
             if (this.gameNumber === 1) {
                 const shared = await context.dataShare.ensureObject(`Spyro${this.gameNumber}/SharedMobyModels`, async () => {
                     return new SharedMobyModels(buildSharedMobys(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)));
@@ -208,7 +200,7 @@ class LevelDesc implements SceneDesc {
             }
         }
 
-        return new Renderer(device, { ground, sky, portals: rawData.portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
+        return new Renderer(device, { ground, textures, sky, portals: rawData.portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
     }
 }
 

@@ -1,6 +1,7 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { readColors, SPYRO_POSITION_SCALE } from "./bin";
-import { getCLUT, getTexelClass, SpyroBlendMode, SpyroTextureData, SpyroVRAM } from "./texture";
+import { unpackPage, SpyroBlendMode, VRAM_IMAGE_X } from "./bin_texture";
+import { decodeAtlas, SpyroTextureData, SpyroVRAM, SpyroTextureAtlasRegion } from "./texture";
 
 export const SPYRO_MOBY_ATTR_STRIDE = 12;
 const MOBY_INSTANCE_SIZE = 88;
@@ -155,21 +156,10 @@ interface FaceTexture {
     blendMode: SpyroBlendMode;
 }
 
-interface TextureAtlasRegion {
-    tpage: number;
-    clut: number;
-    x0: number;
-    y0: number;
-    x1: number;
-    y1: number;
-    atlasX: number;
-    atlasY: number;
-}
-
 interface TextureAtlas {
     width: number;
     height: number;
-    regions: Map<number, TextureAtlasRegion>;
+    regions: Map<number, SpyroTextureAtlasRegion>;
 }
 
 interface ModelTexture {
@@ -331,12 +321,12 @@ function createGemShiny(part: number): SpyroMobyShiny {
 
 function getFaceTexture(t0: number, t1: number, t2: number, cornerCount: number, semiTransparent: boolean, maxDepth: number): FaceTexture | null {
     const tpage = t1 >>> 16;
-    const depth = (tpage >> 7) & 3;
-    if ((tpage & 15) * 64 < 512 || depth > maxDepth) {
+    const page = unpackPage(tpage);
+    if (page.x < VRAM_IMAGE_X || page.bitDepth > maxDepth) {
         return null;
     }
     const uvs = [t0 & 65535, t1 & 65535, t2 & 65535, t2 >>> 16].slice(0, cornerCount).map((uv) => [uv & 255, uv >> 8]);
-    const blendMode = semiTransparent ? (tpage >> 5) & 3 : SpyroBlendMode.OPAQUE;
+    const blendMode = semiTransparent ? page.blendMode : SpyroBlendMode.OPAQUE;
     return { tpage, clut: t0 >>> 16, uvs, blendMode };
 }
 
@@ -407,7 +397,7 @@ function readFaces2(faceList: Uint8Array, isStatic: boolean): Face[] {
 }
 
 function buildAtlas(textures: FaceTexture[]): TextureAtlas | null {
-    const regions = new Map<number, TextureAtlasRegion>();
+    const regions = new Map<number, SpyroTextureAtlasRegion>();
     for (const texture of textures) {
         const key = getRegionKey(texture);
         let region = regions.get(key);
@@ -464,24 +454,6 @@ function getGroup(groups: Map<string, DrawGroup>, textured: boolean, sprite: boo
     return group;
 }
 
-function decodeTexels(vram: SpyroVRAM, tpage: number, clutWord: number, x0: number, y0: number, width: number, height: number): Uint32Array {
-    const depth = (tpage >> 7) & 3;
-    const texelsPerWord = 4 >> depth;
-    const bits = 4 << depth;
-    const pageX = (tpage & 15) * 64 - 512;
-    const pageY = ((tpage >> 4) & 1) * 256;
-    const clut = getCLUT(vram, (clutWord & 31) * 16, clutWord >> 6, 1 << bits);
-    const texels = new Uint32Array(width * height);
-    for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-            const u = x0 + x;
-            const word = vram.getWord(pageX + Math.floor(u / texelsPerWord), pageY + y0 + y);
-            texels[y * width + x] = clut[(word >> ((u % texelsPerWord) * bits)) & ((1 << bits) - 1)];
-        }
-    }
-    return texels;
-}
-
 function buildModelTexture(faces: Face[], vram: SpyroVRAM): ModelTexture {
     const textures: FaceTexture[] = [];
     for (const face of faces) {
@@ -493,19 +465,7 @@ function buildModelTexture(faces: Face[], vram: SpyroVRAM): ModelTexture {
     if (atlas === null) {
         return { atlas, texture: null };
     }
-    const texels = new Uint32Array(atlas.width * atlas.height);
-    const regionTexels: Uint32Array[] = [];
-    for (const region of atlas.regions.values()) {
-        const width = region.x1 - region.x0 + 1;
-        const height = region.y1 - region.y0 + 1;
-        const decoded = decodeTexels(vram, region.tpage, region.clut, region.x0, region.y0, width, height);
-        for (let y = 0; y < height; y++) {
-            texels.set(decoded.subarray(y * width, (y + 1) * width), (region.atlasY + y) * atlas.width + region.atlasX);
-        }
-        regionTexels.push(decoded);
-    }
-    const texture = { width: atlas.width, height: atlas.height, mips: [new Uint8Array(texels.buffer)], texelClasses: getTexelClass(regionTexels) };
-    return { atlas, texture };
+    return { atlas, texture: decodeAtlas(vram, atlas.width, atlas.height, atlas.regions.values()) };
 }
 
 function decodeVertices(data: DataView, base: number, header: AnimationHeader, frame: AnimationFrame): number[][] {
@@ -882,8 +842,8 @@ export function readMetalTexture(file: ArrayBufferSlice, vram: SpyroVRAM, gameNu
     if (tpage === 0) {
         return null;
     }
-    const texels = decodeTexels(vram, tpage, clutWord, 0, 0, METAL_TILE_SIZE, METAL_TILE_SIZE);
-    return { width: METAL_TILE_SIZE, height: METAL_TILE_SIZE, mips: [new Uint8Array(texels.buffer)], texelClasses: getTexelClass([texels]) };
+    const region = { tpage, clut: clutWord, x0: 0, y0: 0, x1: METAL_TILE_SIZE - 1, y1: METAL_TILE_SIZE - 1, atlasX: 0, atlasY: 0 };
+    return decodeAtlas(vram, METAL_TILE_SIZE, METAL_TILE_SIZE, [region]);
 }
 
 export function buildMobyInstances(data: ArrayBufferSlice, gameNumber: number): SpyroMobyInstance[] {

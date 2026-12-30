@@ -1,6 +1,7 @@
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary";
 import { DeviceProgram } from "../Program";
-import { SpyroBlendMode, SpyroTexture } from "./texture";
+import { SpyroBlendMode } from "./bin_texture";
+import type { SpyroTexture } from "./render";
 
 export const enum SpyroShaderFlags {
     NONE = 0,

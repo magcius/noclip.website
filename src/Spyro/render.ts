@@ -1,8 +1,8 @@
 import { mat4, ReadonlyMat4, ReadonlyVec4, vec3, vec4 } from "gl-matrix";
 import { setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
 import { fillMatrix4x4, fillVec4v } from "../gfx/helpers/UniformBufferHelpers";
-import { GfxCompareMode, GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertexBufferFrequency, GfxBindingLayoutDescriptor, GfxTexFilterMode, GfxWrapMode, GfxMipFilterMode, GfxIndexBufferDescriptor, GfxVertexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxBlendMode, GfxBlendFactor, GfxSamplerDescriptor } from "../gfx/platform/GfxPlatform";
-import { GfxInputLayout, GfxProgram } from "../gfx/platform/GfxPlatformImpl";
+import { GfxCompareMode, GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertexBufferFrequency, GfxBindingLayoutDescriptor, GfxTexFilterMode, GfxWrapMode, GfxMipFilterMode, GfxIndexBufferDescriptor, GfxVertexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxBlendMode, GfxBlendFactor, GfxSamplerDescriptor, GfxTextureDimension, GfxTextureUsage } from "../gfx/platform/GfxPlatform";
+import { GfxInputLayout, GfxProgram, GfxTexture } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { ViewerRenderInput } from "../viewer";
 import { SpyroGround, SpyroGroundPart, SpyroMDLPolygon, SpyroPortal, SpyroSky } from "./bin";
@@ -11,7 +11,8 @@ import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, set
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
 import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
-import { SpyroBlendMode, SpyroTexture, SpyroTextureData } from "./texture";
+import { SpyroBlendMode } from "./bin_texture";
+import { SpyroTextureData, SpyroTexelClass } from "./texture";
 import { SpyroPortalRenderer } from "./render_portal";
 import { SpyroMobyRenderer } from "./render_moby";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
@@ -55,12 +56,37 @@ const TILE_SCROLL_MAP: Record<number, Record<number, number[]>> = {
 
 export interface SpyroLevelData {
     ground: SpyroGround;
+    textures: SpyroTextureData[];
     sky: SpyroSky;
     portals: SpyroPortal[];
     mobyInstances: SpyroMobyInstance[];
     mobyModels: Map<number, SpyroMobyModel>;
     sharedMobyModels: Map<number, SpyroMobyModel>;
     metalTexture: SpyroTextureData | null;
+}
+
+export class SpyroTexture {
+    public gfxTexture: GfxTexture;
+    public hasOpaqueTexels: boolean;
+    public hasStpTexels: boolean;
+    public hasTransparentTexels: boolean;
+
+    constructor(device: GfxDevice, data: SpyroTextureData, name: string, public isScrolling: boolean) {
+        this.hasOpaqueTexels = (data.texelClass & SpyroTexelClass.OPAQUE) !== 0;
+        this.hasStpTexels = (data.texelClass & SpyroTexelClass.STP) !== 0;
+        this.hasTransparentTexels = (data.texelClass & SpyroTexelClass.TRANSPARENT) !== 0;
+
+        this.gfxTexture = device.createTexture({
+            width: data.width, height: data.height,
+            numLevels: data.mips.length,
+            pixelFormat: GfxFormat.U8_RGBA_NORM,
+            usage: GfxTextureUsage.Sampled,
+            dimension: GfxTextureDimension.n2D,
+            depthOrArrayLayers: 1
+        });
+        device.setResourceName(this.gfxTexture, name);
+        device.uploadTextureData(this.gfxTexture, 0, data.mips);
+    }
 }
 
 export interface SpyroDrawPass {
@@ -78,7 +104,7 @@ interface GroundPass extends SpyroDrawPass {
 }
 
 interface DrawGroup {
-    textureIndex: number;
+    textureIndex: number | null;
     blendMode: SpyroBlendMode;
     isWater: boolean;
     partIndex: number | null;
@@ -338,6 +364,10 @@ class GroundRenderer {
                 indices.push(i);
             }
             const blended = group.partIndex !== null;
+            if (group.textureIndex === null) {
+                this.passesMDL.push(this.makePass(SpyroShaderFlags.NONE, null, count, offset, null, null));
+                continue;
+            }
             const flags = getShaderFlags(textures[group.textureIndex], group.blendMode, blended, group.isWater);
             const samplers = samplerBindings[group.textureIndex];
             if (group.partIndex !== null) {
@@ -352,7 +382,7 @@ class GroundRenderer {
         // opaque polygons are grouped across all parts, blended polygons per part
         const groups = new Map<string, DrawGroup>();
         const getGroup = (partIndex: number | null, polygon: SpyroMDLPolygon): number[] => {
-            const key = `${partIndex}_${polygon.textureIndex}_${polygon.isWater}`;
+            const key = `${partIndex}_${polygon.textureIndex}_${polygon.isWater}_${polygon.blendMode}`;
             let group = groups.get(key);
             if (group === undefined) {
                 group = { textureIndex: polygon.textureIndex, blendMode: polygon.blendMode, isWater: polygon.isWater, partIndex, indices: [] };
@@ -366,10 +396,10 @@ class GroundRenderer {
                 if (hiddenPolygons.has(polygon)) {
                     continue;
                 }
-                const texture = textures[polygon.textureIndex];
+                const texture = polygon.textureIndex !== null ? textures[polygon.textureIndex] : null;
                 const isOpaque = polygon.blendMode === SpyroBlendMode.OPAQUE;
-                const opaqueGroup = (isOpaque || texture.hasOpaqueTexels) ? getGroup(null, polygon) : null;
-                const blendedGroup = (!isOpaque && texture.hasStpTexels) ? getGroup(partIndex, polygon) : null;
+                const opaqueGroup = (isOpaque || texture === null || texture.hasOpaqueTexels) ? getGroup(null, polygon) : null;
+                const blendedGroup = (!isOpaque && texture !== null && texture.hasStpTexels) ? getGroup(partIndex, polygon) : null;
                 for (let i = 0; i < 3; i++) {
                     const vi = polygon.vertices[i], ci = polygon.colors[i];
                     const index = mesh.addVertex(partIndex, vi, ci, part.vlut[vi], part.clut[ci], polygon.uvs[i]);
@@ -415,7 +445,7 @@ export class SpyroRenderer {
 
     constructor(cache: GfxRenderCache, data: SpyroLevelData) {
         const scrolling = new Set(TILE_SCROLL_MAP[data.ground.gameNumber][data.ground.id] ?? []);
-        this.textures = data.ground.textures.map((raw, i) => new SpyroTexture(cache.device, raw, `tile_${i}`, scrolling.has(i)));
+        this.textures = data.textures.map((texture, i) => new SpyroTexture(cache.device, texture, `tile_${i}`, scrolling.has(i)));
 
         // speed is hardcoded for now to roughly match appearance in game
         // it's also not constant throughout each game, so these are averages

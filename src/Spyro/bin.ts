@@ -1,5 +1,5 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { SpyroBlendMode, SpyroRawTexture, SpyroVRAM } from "./texture";
+import { parseVRAMImage, SpyroBlendMode, SpyroTextureRecord, SpyroVRAMImage } from "./bin_texture";
 
 export const SPYRO_POSITION_SCALE = 1.0 / 16.0;
 const PORTAL_DEPTH_OFFSET = 1344;
@@ -7,6 +7,8 @@ const VRAM_SIZE = 0x80000;
 const EMPTY_ARRAYBUFFERSLICE = new ArrayBufferSlice(new Uint8Array().buffer);
 const UV_CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]]; // TL, TR, BR, BL
 const UV_ROTATIONS = [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((j) => UV_CORNERS[(j + r) & 3]));
+const UV_UNTEXTURED = [[0, 0], [0, 0], [0, 0], [0, 0]];
+const S1_NO_TEXTURE = 0xFF;
 
 interface Polygon {
     vertices: number[];
@@ -21,7 +23,6 @@ interface SkyPart {
 
 export interface SpyroGround {
     id: number;
-    textures: SpyroRawTexture[];
     gameNumber: number;
     parts: SpyroGroundPart[];
 }
@@ -37,7 +38,7 @@ export interface SpyroGroundPart {
 
 export interface SpyroMDLPolygon extends Polygon {
     uvs: number[][];
-    textureIndex: number;
+    textureIndex: number | null;
     isWater: boolean;
     blendMode: SpyroBlendMode;
     corners: number[];
@@ -45,7 +46,8 @@ export interface SpyroMDLPolygon extends Polygon {
 }
 
 export interface SpyroLevelRawData {
-    vram: SpyroVRAM;
+    vram: ArrayBufferSlice;
+    vramImages: SpyroVRAMImage[];
     textureTable: ArrayBufferSlice;
     ground: ArrayBufferSlice;
     sky: ArrayBufferSlice;
@@ -364,7 +366,7 @@ export function buildSky(data: DataView, gameNumber: number): SpyroSky {
     return { backgroundColor, parts };
 }
 
-export function buildGround(data: DataView, textures: SpyroRawTexture[], gameNumber: number, id: number): SpyroGround {
+export function buildGround(data: DataView, textures: SpyroTextureRecord[], gameNumber: number, id: number): SpyroGround {
     let partCount = data.getUint32(0, true);
     let offset = 4;
     const partOffsets: number[] = [];
@@ -461,22 +463,25 @@ export function buildGround(data: DataView, textures: SpyroRawTexture[], gameNum
             const v = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2), data.getUint8(offset + 3)];
             const c = [data.getUint8(offset + 4), data.getUint8(offset + 5), data.getUint8(offset + 6), data.getUint8(offset + 7)];
             const isTriangle = v[0] === v[1];
-            const textureIndex = data.getUint8(offset + (gameNumber === 1 ? 8 : 12)) & 127;
+            const textureByte = data.getUint8(offset + (gameNumber === 1 ? 8 : 12));
             const uvFlags = data.getUint8(offset + (gameNumber === 1 ? 9 : 13));
             const isWater = gameNumber > 1 && header.water === 0 && isWaterPolygon(data, offset);
             const depthBias = gameNumber === 1 ? 4 * ((data.getUint8(offset + 12) >> 3) & 7) : 0;
             offset += 16;
 
-            if (textureIndex >= textures.length) {
+            let textureIndex: number | null = textureByte & 127;
+            let blendMode = SpyroBlendMode.OPAQUE;
+            if (gameNumber === 1 && textureByte === S1_NO_TEXTURE) {
+                textureIndex = null;
+            } else if (textureIndex >= textures.length) {
                 continue;
+            } else {
+                const texture = textures[textureIndex];
+                const translucent = gameNumber === 1 ? (textureByte & 128) !== 0 : texture.translucent;
+                blendMode = translucent ? texture.blendMode : SpyroBlendMode.OPAQUE;
             }
-            const tile = textures[textureIndex].mid;
-            const blendMode = tile.semiTransparent ? tile.blendMode : SpyroBlendMode.OPAQUE;
-            let rot = 0;
-            if (isTriangle) {
-                rot = gameNumber === 1 ? -(uvFlags & 3) : tile.rotation - ((uvFlags >> 4) & 3);
-            }
-            const [A, B, C, D] = UV_ROTATIONS[rot & 3];
+            const rot = isTriangle ? -(gameNumber === 1 ? uvFlags & 3 : (uvFlags >> 4) & 3) : 0;
+            const [A, B, C, D] = textureIndex !== null ? UV_ROTATIONS[rot & 3] : UV_UNTEXTURED;
             const inverse = gameNumber > 1 && (uvFlags & 4) !== 0;
 
             const tex = { textureIndex, isWater, blendMode, corners: v, depthBias };
@@ -495,7 +500,7 @@ export function buildGround(data: DataView, textures: SpyroRawTexture[], gameNum
         parts[i] = { vlut, clut, vlutLOD, clutLOD, polygons, polygonsLOD };
     }
 
-    return { textures, gameNumber, id, parts };
+    return { gameNumber, id, parts };
 }
 
 export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): SpyroLevelRawData {
@@ -551,7 +556,7 @@ export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): Spyro
 
     // any subfiles beyond 4 are related to dragon statues, majority of data is their voice lines
 
-    return { vram: new SpyroVRAM(vram), textureTable, ground, sky, mobyInstances, portals };
+    return { vram, vramImages: [], textureTable, ground, sky, mobyInstances, portals };
 }
 
 export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelNumber: number, isFlyover: boolean): SpyroLevelRawData {
@@ -560,6 +565,21 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
     const subfile1 = file.getSubfile(0);
     const vram = subfile1.subarray(0, Math.min(VRAM_SIZE, subfile1.byteLength));
     // remainder of subfile 1 is sound data (if present)
+    const vramImages: SpyroVRAMImage[] = [];
+    const addVRAMImage = (data: DataView, offset: number) => {
+        const image = parseVRAMImage(data, offset);
+        if (image !== null) {
+            vramImages.push(image);
+        }
+    };
+
+    if (gameNumber === 3 && !isFlyover) {
+        const models = file.getSubfile(2);
+        if (models.byteLength >= 4) {
+            const modelsData = models.createDataView();
+            addVRAMImage(modelsData, modelsData.getUint32(0, true));
+        }
+    }
 
     let ground = EMPTY_ARRAYBUFFERSLICE;
     let sky = EMPTY_ARRAYBUFFERSLICE;
@@ -599,7 +619,11 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
             subfile.skipSection();
             subfile.skip(384);
             ground = subfile.readSection();
-            // 3 unknown sections, then collision data
+            subfile.skipSection();
+            subfile.skipSection();
+            subfile.skipSection();
+            subfile.skipSection();
+            addVRAMImage(sf.createDataView(), subfile.offset);
         } else {
             console.warn("Could not find first subfile for sublevel", levelNumber);
         }
@@ -671,5 +695,5 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
         }
     }
 
-    return { vram: new SpyroVRAM(vram), textureTable, ground, sky, mobyInstances, portals };
+    return { vram, vramImages, textureTable, ground, sky, mobyInstances, portals };
 }

@@ -11,9 +11,10 @@ import { GfxRenderInst, GfxRenderInstManager } from "../gfx/render/GfxRenderInst
 import { getMatrixAxisX, getMatrixAxisY, getMatrixAxisZ, getMatrixTranslation, transformVec3Mat4w0 } from "../MathHelpers";
 import { ViewerRenderInput } from "../viewer";
 import { SpyroMobyAnimation, SPYRO_MOBY_ATTR_STRIDE, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel, SpyroShinyMode } from "./bin_moby";
-import { createIndexBuffer, fillSceneParams, makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroDrawPass } from "./render";
+import { createIndexBuffer, fillSceneParams, makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroDrawPass, SpyroTexture } from "./render";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
-import { SpyroBlendMode, SpyroTexture, SpyroTextureData } from "./texture";
+import { SpyroBlendMode } from "./bin_texture";
+import { SpyroTextureData } from "./texture";
 
 const BINDING_LAYOUTS: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 3, numSamplers: 1 }];
 const MEGA_STATE_OPAQUE: Partial<GfxMegaStateDescriptor> = { cullMode: GfxCullMode.Back, frontFace: GfxFrontFaceMode.CCW };

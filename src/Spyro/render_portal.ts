@@ -2,7 +2,7 @@ import { mat4, vec3, vec4 } from "gl-matrix";
 import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
 import { AABB } from "../Geometry";
 import { setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
-import { GfxChannelWriteMask, GfxCompareMode, GfxDevice, GfxMegaStateDescriptor, GfxSamplerBinding, GfxSamplerDescriptor, GfxStencilOp } from "../gfx/platform/GfxPlatform";
+import { GfxChannelWriteMask, GfxCompareMode, GfxDevice, GfxMegaStateDescriptor, GfxSamplerDescriptor, GfxStencilOp } from "../gfx/platform/GfxPlatform";
 import { GfxProgram } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } from "../gfx/render/GfxRenderInstManager";
@@ -10,9 +10,9 @@ import { clamp, getMatrixTranslation } from "../MathHelpers";
 import { Destroyable } from "../SceneBase";
 import { ViewerRenderInput } from "../viewer";
 import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "./bin";
-import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh } from "./render";
+import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh, SpyroTexture } from "./render";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
-import { SpyroBlendMode, SpyroTexture } from "./texture";
+import { SpyroBlendMode } from "./bin_texture";
 
 const enum Step {
     STENCIL,
@@ -69,7 +69,6 @@ interface Straddler {
 }
 
 interface StraddlerPass extends SpyroDrawPass {
-    samplerBindings: GfxSamplerBinding[];
     portalIndex: number;
     corners: vec3[];
     depthBias: number;
@@ -250,11 +249,11 @@ export class SpyroPortalRenderer implements Destroyable {
                     }
                 }
                 const polygon = straddler.polygons[0];
-                const texture = textures[polygon.textureIndex];
-                const flags = getShaderFlags(texture, polygon.blendMode, false, polygon.isWater);
+                const texture = polygon.textureIndex !== null ? textures[polygon.textureIndex] : null;
+                const flags = texture !== null ? getShaderFlags(texture, polygon.blendMode, false, polygon.isWater) : SpyroShaderFlags.NONE;
                 this.straddlerPasses.push({
                     ...makeDrawPass(cache, flags, null, null, mesh.indices.length - offset, offset),
-                    samplerBindings: [{ gfxTexture: texture.gfxTexture, gfxSampler }],
+                    samplerBindings: texture !== null ? [{ gfxTexture: texture.gfxTexture, gfxSampler }] : null,
                     portalIndex: straddler.portalIndex,
                     corners: straddler.corners,
                     depthBias: polygon.depthBias
@@ -322,7 +321,9 @@ export class SpyroPortalRenderer implements Destroyable {
                 renderInst.setStencilRef(pass.portalIndex + 1);
                 renderInst.sortKey = getSortKey(pass.portalIndex, under ? Step.UNDER : Step.OVER);
                 this.straddlerBuffers.setOnRenderInst(renderInst);
-                renderInst.setSamplerBindingsFromTextureMappings(pass.samplerBindings);
+                if (pass.samplerBindings !== null) {
+                    renderInst.setSamplerBindingsFromTextureMappings(pass.samplerBindings);
+                }
                 renderInst.setDrawCount(pass.count, pass.offset);
                 renderInstManager.submitRenderInst(renderInst);
             }
