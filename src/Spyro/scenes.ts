@@ -4,9 +4,11 @@ import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { buildGround, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
 import { parseSky } from "./bin/sky";
+import { parsePortals } from "./bin/portal";
 import { parseModelRecords, parseMobyRecords, parseSharedModelRecords } from "./bin/moby";
 import { buildMobyInstances, buildMobyModels, decodeReflection, SpyroMobyModel } from "./moby";
 import { buildSkyMesh } from "./sky";
+import { buildPortals } from "./portal";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { SpyroLevelData, SpyroLevelRenderer } from "./render";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
@@ -27,6 +29,9 @@ Known issues
 
 A few textures in sublevels in S3 have incomplete high-res versions. This is a problem in the game too
     I might put in a toggleable fix later on that just re-implements the previous fix of restricting these to low-res only
+Some mobys are static when others of the same type are animated
+    Right now they use the animation at a data-derived index and frame. The game specifies some instances as appearing to be static, this is expected
+    This also has the positive side effect of the same enemy type having different animations throughout a level, such as sleeping, idle, etc.
 
 TODO
 
@@ -35,14 +40,21 @@ Do more spot checking for water detection and transparency modes. It should be m
 Cleanup which moby instances are visible by default and which animations are played
     These will be opinionated and can be partially disabled with a toggle
 Investigate mobys that have more than one model like the butterfly bottles or thieves with eggs
-Fix color changes to mobys, i.e. thieves and gem chests
+Figure out color changes to mobys, i.e. thieves and gem chests
+    Gems are already handled
 Implement rest of blend states (actually used anywhere?)
-Proper level data, scene, etc. data hierarchy
+Proper level data, scene, etc. data hierarchy from ref docs
 Stray geometry with scrolling texture in shady oasis (???)
+"Animated" (really just moved up) portal frame geometry in S3 homeworlds (when the portal is activated)
+Some portals aren't showing in midday garden?
+Figure out exit portals in S2/S3
+Particle effects, mainly whirlwinds and power-up gates
+Figure out gem animation
+    These aren't regular moby animations, I think? Need to look at more
+Remove hardcoded tile scrolling and read from scene data
 
 Nice to have
 
-Remove hardcoded tile scrolling and read from scene data
 Animated textures such as the supercharge panels
 Look into removing the hardcoded water animation and read from level data (if it's even there, it might be runtime instead)
 Misc level effects, such as vertex color "shimmering" under water sections in S2/S3 (also in Dark Hollow in S1) and lava movement
@@ -51,6 +63,8 @@ Have an option to visualize the collision data
 Have an option to simulate the game's LOD system
     Currently there is just a toggle for high and low LOD ground parts (referred to as MDL and LOD respectively)
     It's deceptively complicated and may not be worth the effort and performance cost (ironically) with modern rendering techniques
+Level names show up near homeworld portals
+    These are the font mobys, might need to hardcode positions and animation
 */
 
 class SharedMobyModels implements Destroyable {
@@ -144,6 +158,13 @@ class Renderer implements SceneGfx {
                 this.levelRenderer.portalRenderer!.distanceEffects = distanceEffects.checked;
             };
             panel.contents.appendChild(distanceEffects.elem);
+            if (this.levelRenderer.portalRenderer.hasClosedPortals) {
+                const showClosed = new Checkbox("Show closed portals", this.levelRenderer.portalRenderer.showClosed);
+                showClosed.onchanged = () => {
+                    this.levelRenderer.portalRenderer!.showClosed = showClosed.checked;
+                };
+                panel.contents.appendChild(showClosed.elem);
+            }
         }
 
         if (this.levelRenderer.hasLowLOD()) {
@@ -221,8 +242,11 @@ class LevelDesc implements SceneDesc {
             }
         }
 
+        const i = (this.subfileID - 11) / 2;
+        const farColor = this.gameNumber === 1 && [40, 42].includes((Math.floor(i / 6) + 1) * 10 + i % 6) ? sky.background : null;
+        const portals = buildPortals(parsePortals(rawData.portals, this.gameNumber), farColor);
         const mobyInstances = buildMobyInstances(mobyRecords, new Map([...sharedMobyModels, ...mobyModels]), this.gameNumber);
-        return new Renderer(device, { ground, textures, sky, portals: rawData.portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
+        return new Renderer(device, { ground, textures, sky, portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
     }
 }
 

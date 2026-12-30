@@ -1,10 +1,7 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { parseVRAMImage, SpyroBlendMode, SpyroTextureRecord, SpyroVRAMImage } from "./bin/texture";
-import { parseSky, SpyroSkyRecord } from "./bin/sky";
-import { SpyroSkyMesh } from "./sky";
 
 export const SPYRO_POSITION_SCALE = 1.0 / 16.0;
-const PORTAL_DEPTH_OFFSET = 1344;
 const VRAM_SIZE = 0x80000;
 const EMPTY_ARRAYBUFFERSLICE = new ArrayBufferSlice(new Uint8Array().buffer);
 const UV_CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]]; // TL, TR, BR, BL
@@ -63,22 +60,9 @@ export interface SpyroLevelRawData {
     ground: ArrayBufferSlice;
     sky: ArrayBufferSlice;
     mobyInstances: ArrayBufferSlice;
-    portals: SpyroPortal[];
+    portals: ArrayBufferSlice;
     modelTable: SpyroModelTable;
     reflection: SpyroReflection;
-}
-
-export const enum SpyroPortalMode {
-    SKYBOX, // s1
-    SCREEN // s2 and s3
-}
-
-export interface SpyroPortal {
-    mode: SpyroPortalMode;
-    points: number[][]; // absolute positions for stencil outline
-    sky: SpyroSkyRecord | SpyroSkyMesh;
-    depthPoint: number[];
-    doubleSided: boolean;
 }
 
 class Parser {
@@ -192,80 +176,6 @@ function unpackGroundLODIndices(data: DataView, offset: number, gameNumber: numb
         v: [(v[0] >> 3) | ((v[1] & 3) << 5), (v[1] >> 2) | ((v[2] & 1) << 6), v[2] >> 1, v[3] & 127],
         c: [(c[0] >> 4) | ((c[1] & 7) << 4), (c[1] >> 3) | ((c[2] & 3) << 5), (c[2] >> 2) | ((c[3] & 1) << 6), c[3] >> 1]
     };
-}
-
-function parsePortals(subfile2: Parser): SpyroPortal[] {
-    const portals: SpyroPortal[] = [];
-    const portalCount = subfile2.getUint32();
-    for (let i = 0; i < portalCount; i++) {
-        const offs = subfile2.offset;
-        const pointCount = subfile2.getInt32At(offs + 4);
-        const points: number[][] = [];
-        for (let j = 0; j < pointCount; j++) {
-            const p = offs + 32 + j * 12;
-            points.push([subfile2.getInt32At(p) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 4) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 8) * SPYRO_POSITION_SCALE]);
-        }
-        subfile2.skip(32 + pointCount * 12 + 20);
-        const sky = parseSky(subfile2.readSection(), 1);
-        portals.push({ mode: SpyroPortalMode.SKYBOX, points, sky, depthPoint: points[0], doubleSided: true });
-    }
-    return portals;
-}
-
-function parsePortals2(data: ArrayBufferSlice): SpyroPortal[] {
-    const portals: SpyroPortal[] = [];
-    if (data.byteLength < 4) {
-        return portals;
-    }
-    const view = data.createDataView();
-    const portalCount = view.getUint32(0, true);
-    for (let i = 0; i < portalCount; i++) {
-        const offs = 4 + i * 0x44;
-        const raw: number[][] = [];
-        for (let j = 0; j < 5; j++) {
-            raw.push([view.getInt32(offs + j * 12, true), view.getInt32(offs + j * 12 + 4, true), view.getInt32(offs + j * 12 + 8, true)]);
-        }
-        if (raw.every((p) => p.every((v) => v === 0))) {
-            continue;
-        }
-        const center = [raw[2][0], raw[2][1], raw[2][2] - PORTAL_DEPTH_OFFSET];
-        const points = raw.map((p) => p.map((v, k) => {
-            const d = v - center[k];
-            return (v + Math.sign(d) * (Math.abs(d) >> 6)) * SPYRO_POSITION_SCALE;
-        }));
-        const sky = parsePortalSky2(view, view.getUint32(offs + 0x3C, true) - 4);
-        const depthPoint = center.map((v) => v * SPYRO_POSITION_SCALE);
-        portals.push({ mode: SpyroPortalMode.SCREEN, points, sky, depthPoint, doubleSided: view.getUint8(offs + 0x41) === 1 });
-    }
-    return portals;
-}
-
-function parsePortalSky2(view: DataView, offset: number): SpyroSkyMesh {
-    const background = parseColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
-    offset += 0x3C;
-    const vertexOffset = offset + view.getUint32(offset + 4, true);
-    const colorOffset = offset + view.getUint32(offset + 12, true);
-    const faceCount = view.getUint32(offset + 16, true);
-    const faceOffset = offset + view.getUint32(offset + 20, true);
-    const positions = new Float32Array(faceCount * 9);
-    const colors = new Uint8Array(faceCount * 9);
-    const indices = new Uint32Array(faceCount * 3);
-    for (let i = 0; i < faceCount; i++) {
-        const v = view.getUint32(faceOffset + i * 8, true);
-        const c = view.getUint32(faceOffset + i * 8 + 4, true);
-        for (let j = 0; j < 3; j++) {
-            const shift = 20 - j * 10;
-            const index = i * 3 + j;
-            const w = view.getInt32(vertexOffset + ((v >>> shift) & 1023) * 4, true);
-            const x = w << 16 >> 16;
-            positions[index * 3] = x / 32;
-            positions[index * 3 + 1] = ((w - x) >> 16) / 32;
-            const color = colorOffset + ((c & 0x80000000) ? (c >>> 20) & 1023 : (c >>> shift) & 1023) * 4;
-            colors.set([view.getUint8(color), view.getUint8(color + 1), view.getUint8(color + 2)], index * 3);
-            indices[index] = index;
-        }
-    }
-    return { background, positions, colors, indices };
 }
 
 function parseModelTable(data: ArrayBufferSlice, baseOffset: number, gameNumber: number): SpyroModelTable {
@@ -463,9 +373,9 @@ export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): Spyro
         subfile2.skipSection(); // collision data
     }
     const sky = subfile2.readSection();
-    let portals: SpyroPortal[] = [];
+    let portals = EMPTY_ARRAYBUFFERSLICE;
     if (isStandard) {
-        portals = parsePortals(subfile2);
+        portals = subfile2.buffer.subarray(subfile2.offset);
         // particle effect section
         // sound effect section
     }
@@ -544,9 +454,9 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
         subfile2.skipSection(); // collision data
     }
     sky = subfile2.readSection();
-    let portals: SpyroPortal[] = [];
+    let portals = EMPTY_ARRAYBUFFERSLICE;
     if (levelNumber === 0 && !isFlyover) {
-        portals = parsePortals2(subfile2.readSection());
+        portals = subfile2.readSection();
     }
     // some other stuff like particle and sound effects, egg names in s3
 

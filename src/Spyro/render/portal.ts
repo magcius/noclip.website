@@ -9,9 +9,10 @@ import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } fr
 import { clamp, getMatrixTranslation } from "../../MathHelpers";
 import { Destroyable } from "../../SceneBase";
 import { ViewerRenderInput } from "../../viewer";
-import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "../bin";
+import { SpyroGround, SpyroMDLPolygon } from "../bin";
+import { SpyroPortalMode } from "../bin/portal";
+import { SpyroPortal } from "../portal";
 import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroTexture } from "../render";
-import { buildSkyMesh } from "../sky";
 import { SpyroSkyBuffers } from "./sky";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
 import { SpyroBlendMode } from "../bin/texture";
@@ -57,7 +58,9 @@ interface Draw {
     apex: vec3;
     edgeAngle: number;
     twoSided: boolean;
+    range: number;
     backgroundColor: vec3;
+    farColor: vec3 | null;
     outlineOffset: number;
     outlineCount: number;
     depthKey: number;
@@ -70,11 +73,12 @@ const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimp
 const PLANE_TOLERANCE = 0.5;
 const FADE_START = 768;
 const FADE_END = 1024;
+const FAR_FADE_END = 2048;
 const EDGE_ON_MIN = 64 / 4096;
 const EDGE_ON_MAX = 1983 / 4096;
 const PLANE_MIN_DISTANCE = 10;
 const SCREEN_NEAR = -2047 / 16;
-const SCREEN_RANGE = 2688;
+const SCREEN_CLOSED_RANGE = 2688;
 const SCREEN_FADE_START = 1024;
 const SCREEN_FADE_END = 1280;
 const SCREEN_FADE_MAX = 4095 / 4096;
@@ -105,6 +109,8 @@ function getPlaneCoords(triangle: Triangle, p: number[]): number[] {
 
 export class SpyroPortalRenderer implements Destroyable {
     public distanceEffects: boolean = true;
+    public showClosed: boolean = false;
+    public hasClosedPortals: boolean;
     public hiddenPolygons = new Set<SpyroMDLPolygon>();
     private program: GfxProgram;
     private draws: Draw[] = [];
@@ -117,7 +123,6 @@ export class SpyroPortalRenderer implements Destroyable {
         const mesh = new SpyroMesh(false);
         for (let i = 0; i < portals.length; i++) {
             const portal = portals[i];
-            const sky = "parts" in portal.sky ? buildSkyMesh(portal.sky) : portal.sky;
             const points = portal.points;
             const bounds = new AABB();
             const center = vec3.create();
@@ -126,27 +131,30 @@ export class SpyroPortalRenderer implements Destroyable {
                 bounds.unionPoint(point);
                 vec3.scaleAndAdd(center, center, point, 1 / points.length);
             }
-            const vertices = points.map((p, index) => mesh.addVertex(i, index, 0, p, sky.background));
+            const vertices = points.map((p, index) => mesh.addVertex(i, index, 0, p, portal.sky.background));
             const outlineOffset = mesh.indices.length;
             for (let j = 1; j < vertices.length - 1; j++) {
                 mesh.indices.push(vertices[0], vertices[j], vertices[j + 1]);
             }
             this.draws.push({
                 mode: portal.mode,
-                sky: new SpyroSkyBuffers(cache, sky),
+                sky: new SpyroSkyBuffers(cache, portal.sky),
                 bounds,
                 center,
                 depthPoint: translatePositionToNoclip(vec3.create(), portal.depthPoint),
                 apex: translatePositionToNoclip(vec3.create(), points[2]),
                 edgeAngle: Math.atan2(points[points.length - 1][1] - points[0][1], points[points.length - 1][0] - points[0][0]),
-                twoSided: portal.doubleSided,
-                backgroundColor: vec3.fromValues(sky.background[0] / 255, sky.background[1] / 255, sky.background[2] / 255),
+                twoSided: portal.twoSided,
+                range: portal.range ?? 0,
+                backgroundColor: vec3.fromValues(portal.sky.background[0] / 255, portal.sky.background[1] / 255, portal.sky.background[2] / 255),
+                farColor: portal.farColor !== null ? vec3.fromValues(portal.farColor[0] / 255, portal.farColor[1] / 255, portal.farColor[2] / 255) : null,
                 outlineOffset,
                 outlineCount: mesh.indices.length - outlineOffset,
                 depthKey: 0
             });
         }
         this.outlineBuffers = mesh.buildBuffers(cache);
+        this.hasClosedPortals = portals.some((portal) => portal.range === 0);
 
         const shapes = portals.map((portal) => {
             if (portal.mode !== SpyroPortalMode.SKYBOX) {
@@ -282,6 +290,9 @@ export class SpyroPortalRenderer implements Destroyable {
 
         for (let i = 0; i < this.draws.length; i++) {
             const draw = this.draws[i];
+            if (draw.mode === SpyroPortalMode.SCREEN && draw.range === 0 && !this.showClosed) {
+                continue;
+            }
             const depth = computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, draw.depthPoint);
             if (!camera.frustum.contains(draw.bounds) || (draw.mode === SpyroPortalMode.SCREEN && !this.isScreenVisible(draw, depth))) {
                 continue;
@@ -337,10 +348,12 @@ export class SpyroPortalRenderer implements Destroyable {
         const distance = vec3.distance(SCRATCH_CAMERA, draw.depthPoint);
         const fade = this.distanceEffects ? clamp((distance - FADE_START) / (FADE_END - FADE_START), 0, 1) : 0;
         const pulse = Math.abs(Math.cos((ticks * 16 + index * 512) / 4096 * Math.PI * 2)) / 2;
+        const far = this.distanceEffects && draw.farColor !== null ? clamp((distance - FADE_END) / (FAR_FADE_END - FADE_END), 0, 1) : 0;
         const background = draw.backgroundColor;
+        const farColor = draw.farColor ?? background;
         for (let k = 0; k < 3; k++) {
             const pulseColor = background[k] + (1 - background[k]) * pulse;
-            SCRATCH_FILL[k] = pulseColor;
+            SCRATCH_FILL[k] = pulseColor + (farColor[k] - pulseColor) * far;
             SCRATCH_SKY[k] = background[k] + (pulseColor - background[k]) * fade;
         }
         SCRATCH_FILL[3] = fade;
@@ -349,7 +362,7 @@ export class SpyroPortalRenderer implements Destroyable {
     }
 
     private isScreenVisible(draw: Draw, depth: number): boolean {
-        if (this.distanceEffects && (depth <= SCREEN_NEAR || depth >= SCREEN_RANGE)) {
+        if (this.distanceEffects && (depth <= SCREEN_NEAR || depth >= (draw.range > 0 ? draw.range : SCREEN_CLOSED_RANGE))) {
             return false;
         }
         const cx = SCRATCH_CAMERA[0] - draw.apex[0];

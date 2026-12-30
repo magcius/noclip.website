@@ -5,7 +5,8 @@ import { GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertex
 import { GfxInputLayout, GfxProgram, GfxTexture } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { ViewerRenderInput } from "../viewer";
-import { SpyroGround, SpyroGroundPart, SpyroMDLPolygon, SpyroPortal } from "./bin";
+import { SpyroGround, SpyroGroundPart, SpyroMDLPolygon } from "./bin";
+import { SpyroPortal } from "./portal";
 import { SpyroMobyInstance, SpyroMobyModel } from "./moby";
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, setSortKeyDepth } from "../gfx/render/GfxRenderInstManager";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
