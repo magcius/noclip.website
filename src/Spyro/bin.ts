@@ -1,41 +1,9 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { parseVRAMImage, SpyroBlendMode, SpyroTextureRecord, SpyroVRAMImage } from "./bin/texture";
+import { parseVRAMImage, SpyroVRAMImage } from "./bin/texture";
 
 export const SPYRO_POSITION_SCALE = 1.0 / 16.0;
 const VRAM_SIZE = 0x80000;
 const EMPTY_ARRAYBUFFERSLICE = new ArrayBufferSlice(new Uint8Array().buffer);
-const UV_CORNERS = [[0, 1], [1, 1], [1, 0], [0, 0]]; // TL, TR, BR, BL
-const UV_ROTATIONS = [0, 1, 2, 3].map((r) => [0, 1, 2, 3].map((j) => UV_CORNERS[(j + r) & 3]));
-const UV_UNTEXTURED = [[0, 0], [0, 0], [0, 0], [0, 0]];
-
-interface Polygon {
-    vertices: number[];
-    colors: number[];
-}
-
-export interface SpyroGround {
-    id: number;
-    gameNumber: number;
-    parts: SpyroGroundPart[];
-}
-
-export interface SpyroGroundPart {
-    vlut: number[][];
-    clut: number[][];
-    vlutLOD: number[][];
-    clutLOD: number[][];
-    polygons: SpyroMDLPolygon[];
-    polygonsLOD: Polygon[];
-}
-
-export interface SpyroMDLPolygon extends Polygon {
-    uvs: number[][];
-    textureIndex: number | null;
-    isWater: boolean;
-    blendMode: SpyroBlendMode;
-    corners: number[];
-    depthBias: number;
-}
 
 interface ClassTableEntry {
     index: number;
@@ -137,47 +105,6 @@ class Parser {
     }
 }
 
-function buildPolygon(v: number[], c: number[], i: number, j: number, k: number): Polygon {
-    return { vertices: [v[i], v[j], v[k]], colors: [c[i], c[j], c[k]] };
-}
-
-function isWaterPolygon(data: DataView, polyOffset: number): boolean {
-    // heuristic for water, needs further confirmation, seems about right for now
-    return data.getUint32(polyOffset + 8, true) === 0;
-}
-
-function unpackVertices(data: DataView, offset: number, count: number, origin: number[], zScale = 1): number[][] {
-    const vertices: number[][] = Array(count);
-    for (let i = 0; i < count; i++, offset += 4) {
-        const b1 = data.getUint8(offset);
-        const b2 = data.getUint8(offset + 1);
-        const b3 = data.getUint8(offset + 2);
-        const b4 = data.getUint8(offset + 3);
-        vertices[i] = [
-            ((b3 >> 5) | (b4 << 3)) + origin[0],
-            ((b2 >> 2) | ((b3 & 31) << 6)) + origin[1],
-            Math.floor((b1 | ((b2 & 3) << 8)) * zScale) + origin[2]
-        ];
-    }
-    return vertices;
-}
-
-function unpackGroundLODIndices(data: DataView, offset: number, gameNumber: number): { v: number[], c: number[] } {
-    if (gameNumber === 1) {
-        const unpack = (b0: number, b1: number, b2: number) => [b0 & 63, (b0 >> 6) | ((b1 & 15) << 2), (b1 >> 4) | ((b2 & 3) << 4), b2 >> 2];
-        return {
-            v: unpack(data.getUint8(offset + 1), data.getUint8(offset + 2), data.getUint8(offset + 3)),
-            c: unpack(data.getUint8(offset + 5), data.getUint8(offset + 6), data.getUint8(offset + 7))
-        };
-    }
-    const v = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2), data.getUint8(offset + 3)];
-    const c = [data.getUint8(offset + 4), data.getUint8(offset + 5), data.getUint8(offset + 6), data.getUint8(offset + 7)];
-    return {
-        v: [(v[0] >> 3) | ((v[1] & 3) << 5), (v[1] >> 2) | ((v[2] & 1) << 6), v[2] >> 1, v[3] & 127],
-        c: [(c[0] >> 4) | ((c[1] & 7) << 4), (c[1] >> 3) | ((c[2] & 3) << 5), (c[2] >> 2) | ((c[3] & 1) << 6), c[3] >> 1]
-    };
-}
-
 function parseModelTable(data: ArrayBufferSlice, baseOffset: number, gameNumber: number): SpyroModelTable {
     const view = data.createDataView();
     const classes = baseOffset + 64 * 4;
@@ -211,143 +138,6 @@ export function parseColors(data: DataView, offset: number, count: number): numb
         colors[i] = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2)];
     }
     return colors;
-}
-
-export function buildGround(data: DataView, textures: SpyroTextureRecord[], gameNumber: number, id: number): SpyroGround {
-    let partCount = data.getUint32(0, true);
-    let offset = 4;
-    const partOffsets: number[] = [];
-    if (gameNumber > 1) {
-        const skip = data.getUint32(0, true);
-        partCount = data.getUint32(skip, true);
-        offset = skip + 4;
-    }
-    for (let i = 0; i < partCount; i++) {
-        partOffsets.push(data.getUint32(offset, true));
-        offset += 4;
-    }
-
-    const parts: SpyroGroundPart[] = [];
-    for (let i = 0; i < partCount; i++) {
-        offset = partOffsets[i];
-
-        // header (28)
-        offset += 8;
-        const header = {
-            y: data.getInt16(offset, true),
-            x: data.getInt16(offset + 2, true),
-            z: data.getInt16(offset + 6, true),
-            lodVertexCount: data.getUint8(offset + 8),
-            lodColorCount: data.getUint8(offset + 9),
-            lodPolyCount: data.getUint8(offset + 10),
-            mdlVertexCount: data.getUint8(offset + 12),
-            mdlColorCount: data.getUint8(offset + 13),
-            mdlPolyCount: data.getUint8(offset + 14),
-            water: data.getUint8(offset + 15),
-            flags: data.getUint32(offset + 16, true) // presumably flags, usually is just the max u32 value
-        };
-        offset += 20;
-        const origin = [header.x, header.y, header.z];
-
-        // LOD vertices (4)
-        const vlutLOD = unpackVertices(data, offset, header.lodVertexCount, origin, gameNumber > 1 ? 2 : 1);
-        offset += header.lodVertexCount * 4;
-
-        // LOD colors (4)
-        const clutLOD = parseColors(data, offset, header.lodColorCount);
-        offset += header.lodColorCount * 4;
-
-        // LOD polys (8)
-        const polygonsLOD: Polygon[] = [];
-        for (let j = 0; j < header.lodPolyCount; j++, offset += 8) {
-            const { v, c } = unpackGroundLODIndices(data, offset, gameNumber);
-            const lod = (a: number, b: number, d: number) => polygonsLOD.push(buildPolygon(v, c, a, b, d));
-            if (v[0] === v[1]) {
-                lod(1, 2, 3);
-            } else if (v[1] === v[2]) {
-                lod(0, 2, 3);
-            } else if (v[2] === v[3]) {
-                lod(0, 1, 3);
-            } else if (v[3] === v[0]) {
-                lod(0, 1, 2);
-            } else {
-                lod(1, 0, 2);
-                lod(1, 2, 3);
-            }
-        }
-
-        const polyOffset = offset + header.mdlVertexCount * 4 + header.mdlColorCount * 8;
-        let zScale = 1;
-        if (gameNumber > 1) {
-            const far = header.lodVertexCount === 0 && header.flags === 0xFFFFFFFF;
-            const hasWater = () => {
-                for (let j = 0; j < header.mdlPolyCount; j++) {
-                    if (isWaterPolygon(data, polyOffset + j * 16)) {
-                        return true;
-                    }
-                }
-                return false;
-            };
-            // weird z-scaling for shady oasis and mystic marsh in s2
-            zScale = (header.water > 0 || (far && !hasWater())) ? 2 : 0.25;
-        }
-
-        // MDL vertices (4)
-        const vlut = unpackVertices(data, offset, header.mdlVertexCount, origin, zScale);
-        offset += header.mdlVertexCount * 4;
-
-        // MDL colors (4)
-        const clut = parseColors(data, offset, header.mdlColorCount);
-        offset += header.mdlColorCount * 4;
-
-        // MID colors (4)
-        // unused here, but used in game for blending between lod and mdl parts (basically an approx of the texture at distance)
-        offset += header.mdlColorCount * 4;
-
-        // MDL polys (16)
-        const polygons: SpyroMDLPolygon[] = [];
-        for (let j = 0; j < header.mdlPolyCount; j++) {
-            const v = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2), data.getUint8(offset + 3)];
-            const c = [data.getUint8(offset + 4), data.getUint8(offset + 5), data.getUint8(offset + 6), data.getUint8(offset + 7)];
-            const isTriangle = v[0] === v[1];
-            const textureByte = data.getUint8(offset + (gameNumber === 1 ? 8 : 12));
-            const uvFlags = data.getUint8(offset + (gameNumber === 1 ? 9 : 13));
-            const isWater = gameNumber > 1 && header.water === 0 && isWaterPolygon(data, offset);
-            const depthBias = gameNumber === 1 ? 4 * ((data.getUint8(offset + 12) >> 3) & 7) : 0;
-            offset += 16;
-
-            let textureIndex: number | null = textureByte & 127;
-            let blendMode = SpyroBlendMode.OPAQUE;
-            if (gameNumber === 1 && textureByte === 0xFF) {
-                textureIndex = null;
-            } else if (textureIndex >= textures.length) {
-                continue;
-            } else {
-                const texture = textures[textureIndex];
-                const translucent = gameNumber === 1 ? (textureByte & 128) !== 0 : texture.translucent;
-                blendMode = translucent ? texture.blendMode : SpyroBlendMode.OPAQUE;
-            }
-            const rot = isTriangle ? -(gameNumber === 1 ? uvFlags & 3 : (uvFlags >> 4) & 3) : 0;
-            const [A, B, C, D] = textureIndex !== null ? UV_ROTATIONS[rot & 3] : UV_UNTEXTURED;
-            const inverse = gameNumber > 1 && (uvFlags & 4) !== 0;
-
-            const tex = { textureIndex, isWater, blendMode, corners: v, depthBias };
-            if (!isTriangle) {
-                polygons.push(
-                    { ...buildPolygon(v, c, 0, 1, 2), uvs: [A, B, C], ...tex },
-                    { ...buildPolygon(v, c, 0, 2, 3), uvs: [A, C, D], ...tex }
-                );
-            } else if (!inverse) {
-                polygons.push({ ...buildPolygon(v, c, 1, 2, 3), uvs: [A, C, D], ...tex });
-            } else {
-                polygons.push({ ...buildPolygon(v, c, 3, 2, 1), uvs: [D, C, A], ...tex });
-            }
-        }
-
-        parts[i] = { vlut, clut, vlutLOD, clutLOD, polygons, polygonsLOD };
-    }
-
-    return { gameNumber, id, parts };
 }
 
 export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): SpyroLevelRawData {

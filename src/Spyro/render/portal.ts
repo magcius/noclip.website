@@ -9,8 +9,8 @@ import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } fr
 import { clamp, getMatrixTranslation } from "../../MathHelpers";
 import { Destroyable } from "../../SceneBase";
 import { ViewerRenderInput } from "../../viewer";
-import { SpyroGround, SpyroMDLPolygon } from "../bin";
 import { SpyroPortalMode } from "../bin/portal";
+import { SpyroGround, SpyroGroundTriangle } from "../ground";
 import { SpyroPortal } from "../portal";
 import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroTexture } from "../render";
 import { SpyroSkyBuffers } from "./sky";
@@ -39,7 +39,7 @@ interface Triangle {
 interface Straddler {
     portalIndex: number;
     partIndex: number;
-    polygons: SpyroMDLPolygon[];
+    triangles: SpyroGroundTriangle[];
     corners: vec3[];
 }
 
@@ -111,7 +111,7 @@ export class SpyroPortalRenderer implements Destroyable {
     public distanceEffects: boolean = true;
     public showClosed: boolean = false;
     public hasClosedPortals: boolean;
-    public hiddenPolygons = new Set<SpyroMDLPolygon>();
+    public hiddenTriangles = new Set<SpyroGroundTriangle>();
     private program: GfxProgram;
     private draws: Draw[] = [];
     private outlineBuffers: SpyroBuffers;
@@ -191,13 +191,13 @@ export class SpyroPortalRenderer implements Destroyable {
         const straddlerMap = new Map<number[], Straddler>();
         for (let partIndex = 0; partIndex < level.parts.length; partIndex++) {
             const part = level.parts[partIndex];
-            for (const polygon of part.polygons) {
+            for (const polygon of part.triangles) {
                 if (polygon.blendMode !== SpyroBlendMode.OPAQUE) {
                     continue;
                 }
                 let straddler = straddlerMap.get(polygon.corners);
                 if (straddler === undefined) {
-                    const corners = polygon.corners.map((vi) => part.vlut[vi]);
+                    const corners = polygon.corners.map((vi) => part.vertices[vi]);
                     const portalIndex = shapes.findIndex((triangles) => triangles.some((triangle) => {
                         const distances = corners.map((c) => dotOffset(c, triangle.origin, triangle.normal));
                         const cut: number[][] = [];
@@ -238,11 +238,11 @@ export class SpyroPortalRenderer implements Destroyable {
                     if (portalIndex < 0) {
                         continue;
                     }
-                    straddler = { portalIndex, partIndex, polygons: [], corners: corners.map((c) => translatePositionToNoclip(vec3.create(), c)) };
+                    straddler = { portalIndex, partIndex, triangles: [], corners: corners.map((c) => translatePositionToNoclip(vec3.create(), c)) };
                     straddlerMap.set(polygon.corners, straddler);
                 }
-                straddler.polygons.push(polygon);
-                this.hiddenPolygons.add(polygon);
+                straddler.triangles.push(polygon);
+                this.hiddenTriangles.add(polygon);
             }
         }
         const straddlers = [...straddlerMap.values()];
@@ -252,13 +252,13 @@ export class SpyroPortalRenderer implements Destroyable {
             for (const straddler of straddlers) {
                 const part = level.parts[straddler.partIndex];
                 const offset = mesh.indices.length;
-                for (const polygon of straddler.polygons) {
+                for (const polygon of straddler.triangles) {
                     for (let i = 0; i < 3; i++) {
                         const vi = polygon.vertices[i], ci = polygon.colors[i];
-                        mesh.indices.push(mesh.addVertex(straddler.partIndex, vi, ci, part.vlut[vi], part.clut[ci], polygon.uvs[i]));
+                        mesh.indices.push(mesh.addVertex(straddler.partIndex, vi, ci, part.vertices[vi], part.colors[ci], polygon.uvs[i]));
                     }
                 }
-                const polygon = straddler.polygons[0];
+                const polygon = straddler.triangles[0];
                 const texture = polygon.textureIndex !== null ? textures[polygon.textureIndex] : null;
                 const flags = texture !== null ? getShaderFlags(texture, polygon.blendMode, false, polygon.isWater) : SpyroShaderFlags.NONE;
                 this.straddlerPasses.push({

@@ -2,7 +2,9 @@ import { Destroyable, SceneContext, SceneDesc, SceneGroup } from "../SceneBase";
 import { SceneGfx, ViewerRenderInput } from "../viewer";
 import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
-import { buildGround, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
+import { parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
+import { parseGround } from "./bin/ground";
+import { buildGround } from "./ground";
 import { parseSky } from "./bin/sky";
 import { parsePortals } from "./bin/portal";
 import { parseModelRecords, parseMobyRecords, parseSharedModelRecords } from "./bin/moby";
@@ -217,7 +219,7 @@ class LevelDesc implements SceneDesc {
         }
         const textureRecords = parseTextureRecords(rawData.textureTable.createDataView(), this.gameNumber);
         const textures = decodeTextures(vram, textureRecords);
-        const ground = buildGround(rawData.ground.createDataView(), textureRecords, this.gameNumber, this.subfileID);
+        const ground = buildGround(parseGround(rawData.ground, this.gameNumber), textureRecords, this.gameNumber, this.subfileID);
         const sky = buildSkyMesh(parseSky(rawData.sky, this.gameNumber));
 
         // temp restrict mobys to standard levels

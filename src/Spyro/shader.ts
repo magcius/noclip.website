@@ -223,6 +223,11 @@ void main() {
 #ifdef FADE
     color = mix(color, u_Fade.rgb, u_Fade.a);
 #endif
+#ifdef BLENDED
+    float alpha = 0.5;
+#else
+    float alpha = 1.0;
+#endif
 #ifdef TEXTURED
     #ifdef METAL
         vec2 uv = v_MetalUV;
@@ -254,14 +259,9 @@ void main() {
             }
         #endif
     #endif
-    #ifdef BLENDED
-        float alpha = 0.5;
-    #else
-        float alpha = 1.0;
-    #endif
     gl_FragColor = vec4(min(texColor.rgb * color * 2.0, vec3(1.0)), alpha);
 #else
-    gl_FragColor = vec4(color, 1.0);
+    gl_FragColor = vec4(color, alpha);
 #endif
 }
 #endif

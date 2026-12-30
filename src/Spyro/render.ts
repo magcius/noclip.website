@@ -5,21 +5,19 @@ import { GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertex
 import { GfxInputLayout, GfxProgram, GfxTexture } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { ViewerRenderInput } from "../viewer";
-import { SpyroGround, SpyroGroundPart, SpyroMDLPolygon } from "./bin";
+import { SpyroGround } from "./ground";
 import { SpyroPortal } from "./portal";
 import { SpyroMobyInstance, SpyroMobyModel } from "./moby";
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, setSortKeyDepth } from "../gfx/render/GfxRenderInstManager";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
-import { Camera, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
-import { AABB } from "../Geometry";
-import { SpyroBlendMode } from "./bin/texture";
 import { SpyroTextureData, SpyroTexelClass } from "./texture";
+import { SpyroGroundRenderer } from "./render/ground";
 import { SpyroPortalRenderer } from "./render/portal";
 import { SpyroMobyRenderer } from "./render/moby";
 import { SpyroSkyRenderer } from "./render/sky";
 import { SpyroSkyMesh } from "./sky";
-import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
+import { SpyroShader, SpyroShaderFlags } from "./shader";
 
 export interface SpyroLevelData {
     ground: SpyroGround;
@@ -66,24 +64,6 @@ export interface SpyroDrawPass {
     blended: boolean;
 }
 
-interface GroundPass extends SpyroDrawPass {
-    center: vec3 | null;
-    bounds: AABB | null;
-}
-
-interface PartBounds {
-    center: vec3;
-    bounds: AABB;
-}
-
-interface DrawGroup {
-    textureIndex: number | null;
-    blendMode: SpyroBlendMode;
-    isWater: boolean;
-    partIndex: number | null;
-    indices: number[];
-}
-
 const SORT_MAX_DEPTH = 0x40000;
 const MEGA_STATE_BLEND: Partial<GfxMegaStateDescriptor>[] = [
     makeBlendMegaState(GfxBlendFactor.OneMinusSrcAlpha), // average
@@ -122,25 +102,6 @@ function makeBlendMegaState(blendDstFactor: GfxBlendFactor): Partial<GfxMegaStat
     const megaState: Partial<GfxMegaStateDescriptor> = { depthWrite: false };
     setAttachmentStateSimple(megaState, { blendMode: GfxBlendMode.Add, blendSrcFactor: GfxBlendFactor.SrcAlpha, blendDstFactor });
     return megaState;
-}
-
-function getPartBounds(part: SpyroGroundPart): PartBounds {
-    const center = vec3.create();
-    const bounds = new AABB();
-    if (part.vlut.length === 0) {
-        return { center, bounds };
-    }
-    const min = vec3.fromValues(Infinity, Infinity, Infinity);
-    const max = vec3.fromValues(-Infinity, -Infinity, -Infinity);
-    for (const v of part.vlut) {
-        vec3.min(min, min, v as vec3);
-        vec3.max(max, max, v as vec3);
-    }
-    vec3.lerp(center, min, max, 0.5);
-    bounds.unionPoint(translatePositionToNoclip(min, min));
-    bounds.unionPoint(translatePositionToNoclip(max, max));
-    bounds.expandByExtent(bounds, [5, 5, 5]);
-    return { center: translatePositionToNoclip(center, center), bounds };
 }
 
 export function translatePositionToNoclip(dst: vec3, p: ArrayLike<number>): vec3 {
@@ -277,131 +238,13 @@ export class SpyroMesh {
     }
 }
 
-class GroundRenderer {
-    private buffers: SpyroBuffers;
-    private passesMDL: GroundPass[] = [];
-    private passesLOD: GroundPass[] = [];
-
-    constructor(private cache: GfxRenderCache, parts: SpyroGroundPart[], textures: SpyroTexture[], hiddenPolygons: Set<SpyroMDLPolygon>) {
-        // for now, all parts are combined into a single mesh
-        const mesh = new SpyroMesh(true);
-        const groups = this.buildDrawGroups(mesh, parts, textures, hiddenPolygons);
-
-        this.buildMDLPasses(mesh, groups, textures, parts.map((part) => getPartBounds(part)));
-
-        const indices = mesh.indices;
-        const offset = indices.length;
-        for (let i = 0; i < parts.length; i++) {
-            const part = parts[i];
-            const partKey = parts.length + i;
-            for (const polygon of part.polygonsLOD) {
-                for (let j = 0; j < 3; j++) {
-                    const vi = polygon.vertices[j], ci = polygon.colors[j];
-                    indices.push(mesh.addVertex(partKey, vi, ci, part.vlutLOD[vi], part.clutLOD[ci]));
-                }
-            }
-        }
-        const count = indices.length - offset;
-        if (count > 0) {
-            this.passesLOD.push(this.makePass(SpyroShaderFlags.NONE, null, count, offset, null));
-        }
-
-        this.buffers = mesh.buildBuffers(cache);
-    }
-
-    private buildMDLPasses(mesh: SpyroMesh, groups: DrawGroup[], textures: SpyroTexture[], partBounds: PartBounds[]): void {
-        const indices = mesh.indices;
-        const gfxSampler = this.cache.createSampler(SAMPLER);
-        const samplerBindings: GfxSamplerBinding[][] = textures.map((t) => [{ gfxTexture: t.gfxTexture, gfxSampler }]);
-
-        for (const group of groups) {
-            const offset = indices.length;
-            const count = group.indices.length;
-            for (const i of group.indices) {
-                indices.push(i);
-            }
-            const blended = group.partIndex !== null;
-            if (group.textureIndex === null) {
-                this.passesMDL.push(this.makePass(SpyroShaderFlags.NONE, null, count, offset, null));
-                continue;
-            }
-            const flags = getShaderFlags(textures[group.textureIndex], group.blendMode, blended, group.isWater);
-            const samplers = samplerBindings[group.textureIndex];
-            if (group.partIndex !== null) {
-                const { center, bounds } = partBounds[group.partIndex];
-                this.passesMDL.push(this.makePass(flags, samplers, count, offset, MEGA_STATE_BLEND[group.blendMode], center, bounds));
-            } else {
-                this.passesMDL.push(this.makePass(flags, samplers, count, offset, null));
-            }
-        }
-    }
-
-    private buildDrawGroups(mesh: SpyroMesh, parts: SpyroGroundPart[], textures: SpyroTexture[], hiddenPolygons: Set<SpyroMDLPolygon>): DrawGroup[] {
-        // opaque polygons are grouped across all parts, blended polygons per part
-        const groups = new Map<string, DrawGroup>();
-        const getGroup = (partIndex: number | null, polygon: SpyroMDLPolygon): number[] => {
-            const key = `${partIndex}_${polygon.textureIndex}_${polygon.isWater}_${polygon.blendMode}`;
-            let group = groups.get(key);
-            if (group === undefined) {
-                group = { textureIndex: polygon.textureIndex, blendMode: polygon.blendMode, isWater: polygon.isWater, partIndex, indices: [] };
-                groups.set(key, group);
-            }
-            return group.indices;
-        };
-        for (let partIndex = 0; partIndex < parts.length; partIndex++) {
-            const part = parts[partIndex];
-            for (const polygon of part.polygons) {
-                if (hiddenPolygons.has(polygon)) {
-                    continue;
-                }
-                const texture = polygon.textureIndex !== null ? textures[polygon.textureIndex] : null;
-                const isOpaque = polygon.blendMode === SpyroBlendMode.OPAQUE;
-                const opaqueGroup = (isOpaque || texture === null || texture.hasOpaqueTexels) ? getGroup(null, polygon) : null;
-                const blendedGroup = (!isOpaque && texture !== null && texture.hasStpTexels) ? getGroup(partIndex, polygon) : null;
-                for (let i = 0; i < 3; i++) {
-                    const vi = polygon.vertices[i], ci = polygon.colors[i];
-                    const index = mesh.addVertex(partIndex, vi, ci, part.vlut[vi], part.clut[ci], polygon.uvs[i]);
-                    opaqueGroup?.push(index);
-                    blendedGroup?.push(index);
-                }
-            }
-        }
-        return [...groups.values()];
-    }
-
-    private makePass(flags: SpyroShaderFlags, samplerBindings: GfxSamplerBinding[] | null, count: number, offset: number, megaState: Partial<GfxMegaStateDescriptor> | null, center: vec3 | null = null, bounds: AABB | null = null): GroundPass {
-        return { ...makeDrawPass(this.cache, flags, samplerBindings, megaState, count, offset), center, bounds };
-    }
-
-    public hasLowLOD(): boolean {
-        return this.passesLOD.length > 0;
-    }
-
-    public prepareToRender(renderInstManager: GfxRenderInstManager, camera: Camera, useLowLOD: boolean) {
-        const template = renderInstManager.pushTemplate();
-        this.buffers.setOnRenderInst(template);
-        const passes = useLowLOD ? this.passesLOD : this.passesMDL;
-        for (const pass of passes) {
-            if (pass.bounds !== null && !camera.frustum.contains(pass.bounds)) {
-                continue;
-            }
-            submitDrawPass(renderInstManager, pass, pass.center !== null ? computeViewSpaceDepthFromWorldSpacePoint(camera.viewMatrix, pass.center) : 0);
-        }
-        renderInstManager.popTemplate();
-    }
-
-    public destroy(device: GfxDevice) {
-        this.buffers.destroy(device);
-    }
-}
-
 export class SpyroLevelRenderer {
     public useLowLOD: boolean = false;
     public textures: SpyroTexture[];
     public mobyRenderer: SpyroMobyRenderer;
     public portalRenderer: SpyroPortalRenderer | null = null;
     private scrollSpeed: number;
-    private groundRenderer: GroundRenderer;
+    private groundRenderer: SpyroGroundRenderer;
     private skyRenderer: SpyroSkyRenderer;
 
     constructor(cache: GfxRenderCache, data: SpyroLevelData) {
@@ -415,7 +258,7 @@ export class SpyroLevelRenderer {
         if (data.portals.length > 0) {
             this.portalRenderer = new SpyroPortalRenderer(cache, data.ground, data.portals, this.textures, SAMPLER);
         }
-        this.groundRenderer = new GroundRenderer(cache, data.ground.parts, this.textures, this.portalRenderer?.hiddenPolygons ?? new Set());
+        this.groundRenderer = new SpyroGroundRenderer(cache, data.ground.parts, this.textures, this.portalRenderer?.hiddenTriangles ?? new Set(), SAMPLER, MEGA_STATE_BLEND);
         this.skyRenderer = new SpyroSkyRenderer(cache, data.sky);
         this.mobyRenderer = new SpyroMobyRenderer(cache, data.mobyInstances, data.mobyModels, data.sharedMobyModels, data.metalTexture, SAMPLER, MEGA_STATE_BLEND);
     }
