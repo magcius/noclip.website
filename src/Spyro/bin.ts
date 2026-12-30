@@ -158,35 +158,38 @@ export function parseSubfile(data: ArrayBufferSlice, isStandard: boolean): Spyro
     const textureTable = subfile2.readSection();
     const ground = subfile2.readSection();
     if (isStandard) {
-        subfile2.skipSection(); // unknown, has two sub-sections with lists of relative offsets
-        subfile2.skipSection(); // unknown, can make portals in homeworlds non-enterable
+        subfile2.skipSection(); // visibility
+        subfile2.skipSection(); // surface types
         subfile2.skipSection(); // collision data
     }
     const sky = subfile2.readSection();
     let portals = EMPTY_ARRAYBUFFERSLICE;
     if (isStandard) {
         portals = subfile2.buffer.subarray(subfile2.offset);
-        // particle effect section
+        // moby class data
         // sound effect section
     }
 
     // subfile 3 is entirely mobys
 
+    // scene subfile, will replace later with more data parsed
     const subfile4 = new Parser(file.getSubfile(3));
     let mobyInstances;
     if (isStandard) {
-        subfile4.skip(136); // some sort of header
-        subfile4.skipSection();
-        subfile4.skipSection();
-        subfile4.skipSection(); // possible moby sound data?
-        subfile4.skipSection(); // possible moby sound data?
-        subfile4.skipSection();
-        subfile4.skipSection();
-        subfile4.skipSection();
+        subfile4.skip(136); // header (start pos, angle, some other stuff)
+        subfile4.skipSection(); // texture frames
+        subfile4.skipSection(); // texture scroll
+        subfile4.skipSection(); // animated vertices
+        subfile4.skipSection(); // animated low vertices
+        subfile4.skipSection(); // collision tirangles
+        subfile4.skipSection(); // animated colors
+        subfile4.skipSection(); // animated low colors
         mobyInstances = subfile4.readSection();
-        // padding of 10240
-        // three more unknown sections
-        // another unknown section with pointers that can mess up portal text and make dragons non-replayable
+        // moby data (need to check if same as class data)
+        // moby groups
+        // "grid" (space reserved for moby lists in memory or something), exactly 0x2004 bytes after size
+        // pointers
+        // demo controller input (when there)
     } else {
         mobyInstances = EMPTY_ARRAYBUFFERSLICE;
     }
@@ -308,7 +311,7 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
             subfile4.skipSection();
         }
         mobyInstances = subfile4.readSection();
-        // a bunch of padding then the dialogue section
+        // same remaining sections as s1 except there's no grid section
     }
 
     if (modelTable === null) {

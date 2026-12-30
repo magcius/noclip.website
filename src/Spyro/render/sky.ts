@@ -8,7 +8,7 @@ import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } fr
 import { ViewerRenderInput } from "../../viewer";
 import { createIndexBuffer, fillSceneParams } from "../render";
 import { SpyroShader, SpyroShaderFlags } from "../shader";
-import { SpyroSkyMesh } from "../sky";
+import { SpyroSkyMesh } from "../bin/sky";
 
 const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false };
 const SCRATCH_VIEW = mat4.create();

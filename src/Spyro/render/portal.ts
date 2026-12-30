@@ -9,9 +9,8 @@ import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } fr
 import { clamp, getMatrixTranslation } from "../../MathHelpers";
 import { Destroyable } from "../../SceneBase";
 import { ViewerRenderInput } from "../../viewer";
-import { SpyroPortalMode } from "../bin/portal";
-import { SpyroGround, SpyroGroundTriangle } from "../ground";
-import { SpyroPortal } from "../portal";
+import { SpyroPortal, SpyroPortalMode } from "../bin/portal";
+import { SpyroGround, SpyroGroundTriangle } from "../bin/ground";
 import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroTexture } from "../render";
 import { SpyroSkyBuffers } from "./sky";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
@@ -71,24 +70,6 @@ const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompa
 const MEGA_STATE_UNDER: Partial<GfxMegaStateDescriptor> = { stencilCompare: GfxCompareMode.NotEqual };
 const MEGA_STATE_DEPTH: Partial<GfxMegaStateDescriptor> = setAttachmentStateSimple({ depthWrite: true }, { channelWriteMask: GfxChannelWriteMask.None });
 const PLANE_TOLERANCE = 0.5;
-const FADE_START = 768;
-const FADE_END = 1024;
-const FAR_FADE_END = 2048;
-const EDGE_ON_MIN = 64 / 4096;
-const EDGE_ON_MAX = 1983 / 4096;
-const PLANE_MIN_DISTANCE = 10;
-const SCREEN_NEAR = -2047 / 16;
-const SCREEN_CLOSED_RANGE = 2688;
-const SCREEN_FADE_START = 1024;
-const SCREEN_FADE_END = 1280;
-const SCREEN_FADE_MAX = 4095 / 4096;
-const SHIMMER_BASE = 224;
-const SHIMMER_AMPLITUDE = 16;
-const SHIMMER_BLUE = 192;
-const SCREEN_CENTER_X = 256;
-const SCREEN_CENTER_Y = 120;
-const SCREEN_SCALE_X = 341;
-const SCREEN_SCALE_Y = 213;
 const SCRATCH_VIEW = mat4.create();
 const SCRATCH_SCREEN = mat4.create();
 const SCRATCH_CAMERA = vec3.create();
@@ -188,6 +169,8 @@ export class SpyroPortalRenderer implements Destroyable {
             return triangles;
         });
 
+        // parts that intersect with the portal stencil and (annoyingly) need special rendering logic
+        // without this, portals look terrible
         const straddlerMap = new Map<number[], Straddler>();
         for (let partIndex = 0; partIndex < level.parts.length; partIndex++) {
             const part = level.parts[partIndex];
@@ -283,9 +266,9 @@ export class SpyroPortalRenderer implements Destroyable {
         mat4.mul(SCRATCH_VIEW, camera.projectionMatrix, SCRATCH_VIEW);
 
         const tanY = Math.tan(camera.fovY / 2);
-        const scaleX = 1 / (SCREEN_SCALE_X * tanY * camera.aspect);
-        const scaleY = -1 / (SCREEN_SCALE_Y * tanY);
-        mat4.set(SCRATCH_SCREEN, scaleX, 0, 0, 0, 0, scaleY, 0, 0, 0, 0, 0, 0, -SCREEN_CENTER_X * scaleX, -SCREEN_CENTER_Y * scaleY, 0.5, 1);
+        const scaleX = 1 / (341 * tanY * camera.aspect);
+        const scaleY = -1 / (213 * tanY);
+        mat4.set(SCRATCH_SCREEN, scaleX, 0, 0, 0, 0, scaleY, 0, 0, 0, 0, 0, 0, -256 * scaleX, -120 * scaleY, 0.5, 1);
         getMatrixTranslation(SCRATCH_CAMERA, camera.worldMatrix);
 
         for (let i = 0; i < this.draws.length; i++) {
@@ -346,9 +329,9 @@ export class SpyroPortalRenderer implements Destroyable {
 
     private getSkyboxFade(draw: Draw, index: number, ticks: number): boolean {
         const distance = vec3.distance(SCRATCH_CAMERA, draw.depthPoint);
-        const fade = this.distanceEffects ? clamp((distance - FADE_START) / (FADE_END - FADE_START), 0, 1) : 0;
+        const fade = this.distanceEffects ? clamp((distance - 768) / 256, 0, 1) : 0;
         const pulse = Math.abs(Math.cos((ticks * 16 + index * 512) / 4096 * Math.PI * 2)) / 2;
-        const far = this.distanceEffects && draw.farColor !== null ? clamp((distance - FADE_END) / (FAR_FADE_END - FADE_END), 0, 1) : 0;
+        const far = this.distanceEffects && draw.farColor !== null ? clamp((distance - 1024) / 1024, 0, 1) : 0;
         const background = draw.backgroundColor;
         const farColor = draw.farColor ?? background;
         for (let k = 0; k < 3; k++) {
@@ -362,28 +345,28 @@ export class SpyroPortalRenderer implements Destroyable {
     }
 
     private isScreenVisible(draw: Draw, depth: number): boolean {
-        if (this.distanceEffects && (depth <= SCREEN_NEAR || depth >= (draw.range > 0 ? draw.range : SCREEN_CLOSED_RANGE))) {
+        if (this.distanceEffects && (depth <= -127.9375 || depth >= (draw.range > 0 ? draw.range : 2688))) {
             return false;
         }
         const cx = SCRATCH_CAMERA[0] - draw.apex[0];
         const cy = draw.apex[2] - SCRATCH_CAMERA[2];
         let diff = (draw.edgeAngle - Math.atan2(cy, cx)) / (Math.PI * 2);
         diff -= Math.floor(diff + 0.5);
-        if (Math.abs(diff) <= EDGE_ON_MIN || Math.abs(diff) > EDGE_ON_MAX) {
+        if (Math.abs(diff) <= 0.015625 || Math.abs(diff) > 0.484130859375) {
             return false;
         }
-        if (Math.hypot(cx, cy) * Math.abs(Math.sin(diff * Math.PI * 2)) < PLANE_MIN_DISTANCE) {
+        if (Math.hypot(cx, cy) * Math.abs(Math.sin(diff * Math.PI * 2)) < 10) {
             return false;
         }
         return diff > 0 || draw.twoSided;
     }
 
     private getScreenFade(index: number, ticks: number, depth: number): boolean {
-        const fade = this.distanceEffects ? clamp((depth - SCREEN_FADE_START) / (SCREEN_FADE_END - SCREEN_FADE_START), 0, SCREEN_FADE_MAX) : 0;
-        const shimmer = SHIMMER_BASE + SHIMMER_AMPLITUDE * Math.cos(((Math.floor(ticks) * 4 + index * 64) & 255) / 256 * Math.PI * 2);
-        vec4.set(SCRATCH_FILL, shimmer / 255, shimmer / 255, SHIMMER_BLUE / 255, fade);
+        const fade = this.distanceEffects ? clamp((depth - 1024) / 256, 0, 0.999755859375) : 0;
+        const shimmer = 224 + 16 * Math.cos(((Math.floor(ticks) * 4 + index * 64) & 255) / 256 * Math.PI * 2);
+        vec4.set(SCRATCH_FILL, shimmer / 255, shimmer / 255, 0.7529411764705882, fade);
         vec4.copy(SCRATCH_SKY, SCRATCH_FILL);
-        return !this.distanceEffects || depth < SCREEN_FADE_END;
+        return !this.distanceEffects || depth < 1280;
     }
 
     private getOutline(renderInstManager: GfxRenderInstManager, draw: Draw, index: number, step: Step, megaState: Partial<GfxMegaStateDescriptor>): GfxRenderInst {

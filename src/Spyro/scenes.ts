@@ -4,13 +4,9 @@ import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
 import { parseGround } from "./bin/ground";
-import { buildGround } from "./ground";
 import { parseSky } from "./bin/sky";
 import { parsePortals } from "./bin/portal";
-import { parseModelRecords, parseMobyRecords, parseSharedModelRecords } from "./bin/moby";
-import { buildMobyInstances, buildMobyModels, decodeReflection, SpyroMobyModel } from "./moby";
-import { buildSkyMesh } from "./sky";
-import { buildPortals } from "./portal";
+import { decodeReflection, parseMobyInstances, parseMobyModels, parseSharedMobyModels, SpyroMobyModel } from "./bin/moby";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { SpyroLevelData, SpyroLevelRenderer } from "./render";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
@@ -34,13 +30,16 @@ A few textures in sublevels in S3 have incomplete high-res versions. This is a p
 Some mobys are static when others of the same type are animated
     Right now they use the animation at a data-derived index and frame. The game specifies some instances as appearing to be static, this is expected
     This also has the positive side effect of the same enemy type having different animations throughout a level, such as sleeping, idle, etc.
+Portals look weird up close in S2/S3 but this is expected (looks really bad imo but that's how it is...)
+    They are pre-projected meshes, presumably to save space in the larger level files
+    This is effectively hidden in the game due to the aspect ratio, low resolution and LOD system
 
 TODO
 
 Do more spot checking for water detection and transparency modes. It should be mostly right, aside from the opinionated wave animation
     Fish in the spooky swamp boss sublevel looks like a ghost?
 Cleanup which moby instances are visible by default and which animations are played
-    These will be opinionated and can be partially disabled with a toggle
+    These will be opinionated, but also fix some "issues" (not actually) of mobys jittering/flashing with animations that aren't meant to loop
 Investigate mobys that have more than one model like the butterfly bottles or thieves with eggs
 Figure out color changes to mobys, i.e. thieves and gem chests
     Gems are already handled
@@ -54,6 +53,7 @@ Particle effects, mainly whirlwinds and power-up gates
 Figure out gem animation
     These aren't regular moby animations, I think? Need to look at more
 Remove hardcoded tile scrolling and read from scene data
+Fix some parsing warnings in cutscene/flyover levels
 
 Nice to have
 
@@ -86,9 +86,9 @@ class Renderer implements SceneGfx {
     private levelRenderer: SpyroLevelRenderer;
     private clearColor: Color;
 
-    constructor(device: GfxDevice, data: SpyroLevelData) {
+    constructor(device: GfxDevice, data: SpyroLevelData, gameNumber: number, id: number) {
         this.renderHelper = new GfxRenderHelper(device);
-        this.levelRenderer = new SpyroLevelRenderer(this.renderHelper.renderCache, data);
+        this.levelRenderer = new SpyroLevelRenderer(this.renderHelper.renderCache, data, gameNumber, id);
         const [r, g, b] = data.sky.background;
         this.clearColor = colorNewFromRGBA(r / 255, g / 255, b / 255);
         const textures = [...this.levelRenderer.textures, ...this.levelRenderer.mobyRenderer.textures];
@@ -210,17 +210,16 @@ class LevelDesc implements SceneDesc {
     }
 
     public async createScene(device: GfxDevice, context: SceneContext): Promise<SceneGfx> {
-        const levelFile = await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf${this.subfileID}.bin`);
-        const rawData = this.parseLevelData(levelFile);
-        const mobyRecords = parseMobyRecords(rawData.mobyInstances, this.gameNumber);
-        const vram = buildVRAM(rawData.vram, rawData.vramImages);
+        const file = await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf${this.subfileID}.bin`);
+        const levelData = this.parseLevelData(file); // this is really a mix of level data and the scene, but calling it data for now
+        const vram = buildVRAM(levelData.vram, levelData.vramImages);
         if (this.gameNumber === 2) {
             vram.applyFontStripFix();
         }
-        const textureRecords = parseTextureRecords(rawData.textureTable.createDataView(), this.gameNumber);
+        const textureRecords = parseTextureRecords(levelData.textureTable.createDataView(), this.gameNumber);
         const textures = decodeTextures(vram, textureRecords);
-        const ground = buildGround(parseGround(rawData.ground, this.gameNumber), textureRecords, this.gameNumber, this.subfileID);
-        const sky = buildSkyMesh(parseSky(rawData.sky, this.gameNumber));
+        const ground = parseGround(levelData.ground, textureRecords, this.gameNumber);
+        const sky = parseSky(levelData.sky, this.gameNumber);
 
         // temp restrict mobys to standard levels
         let isStandardLevel = false;
@@ -233,22 +232,21 @@ class LevelDesc implements SceneDesc {
         let mobyModels = new Map<number, SpyroMobyModel>();
         let sharedMobyModels = new Map<number, SpyroMobyModel>();
         let metalTexture: SpyroTextureData | null = null;
-        if (mobyRecords.length > 0 && isStandardLevel) {
-            mobyModels = buildMobyModels(parseModelRecords(rawData.modelTable, this.gameNumber), vram, this.gameNumber);
-            metalTexture = decodeReflection(vram, rawData.reflection);
+        if (isStandardLevel) {
+            mobyModels = parseMobyModels(levelData.modelTable, vram, this.gameNumber);
+            metalTexture = decodeReflection(vram, levelData.reflection);
             if (this.gameNumber === 1) {
                 const shared = await context.dataShare.ensureObject(`Spyro${this.gameNumber}/SharedMobyModels`, async () => {
-                    return new SharedMobyModels(buildMobyModels(parseSharedModelRecords(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)), null, 1));
+                    return new SharedMobyModels(parseSharedMobyModels(await context.dataFetcher.fetchData(`Spyro${this.gameNumber}/sf9.bin`)));
                 });
                 sharedMobyModels = shared.models;
             }
         }
 
-        const i = (this.subfileID - 11) / 2;
-        const farColor = this.gameNumber === 1 && [40, 42].includes((Math.floor(i / 6) + 1) * 10 + i % 6) ? sky.background : null;
-        const portals = buildPortals(parsePortals(rawData.portals, this.gameNumber), farColor);
-        const mobyInstances = buildMobyInstances(mobyRecords, new Map([...sharedMobyModels, ...mobyModels]), this.gameNumber);
-        return new Renderer(device, { ground, textures, sky, portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture });
+        const farColor = this.gameNumber === 1 && (this.subfileID === 47 || this.subfileID === 51) ? sky.background : null;
+        const portals = parsePortals(levelData.portals, this.gameNumber, farColor);
+        const mobyInstances = parseMobyInstances(levelData.mobyInstances, new Map([...sharedMobyModels, ...mobyModels]), this.gameNumber);
+        return new Renderer(device, { ground, textures, sky, portals, mobyInstances, mobyModels, sharedMobyModels, metalTexture }, this.gameNumber, this.subfileID);
     }
 }
 

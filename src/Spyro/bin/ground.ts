@@ -1,94 +1,61 @@
 import ArrayBufferSlice from "../../ArrayBufferSlice";
 import { parseColors } from "../bin";
-import { SpyroBlendMode } from "./texture";
+import { SpyroBlendMode, SpyroTextureRecord } from "./texture";
 
-export const enum SpyroGroundFlag {
-    WATER = 0x1000,
-    NO_LOW = 0x2000,
-    NO_HIGH = 0x4000,
-    NEAR_LOW = 0x8000
-}
-
-interface SpyroGroundFace {
+interface LowTriangle {
     vertices: number[];
     colors: number[];
-    texture: number | null;
-    translucent: boolean;
-    rotation: number;
-    sort: number;
-    otherSide: boolean;
-    twoSided: boolean;
-}
-
-interface SpyroGroundLowFace {
-    vertices: number[];
-    colors: number[];
-    twoSided: boolean;
-    depth: number;
-    sort: number;
-    translucent: boolean;
     blendMode: SpyroBlendMode;
 }
 
-interface SpyroGroundPartRecord {
-    center: number[];
-    radius: number;
-    flags: number;
-    origin: number[];
-    firstFace: number;
-    options: number;
+export interface SpyroGroundTriangle extends LowTriangle {
+    uvs: number[][];
+    textureIndex: number | null;
+    isWater: boolean;
+    corners: number[];
+    depthBias: number;
+}
+
+export interface SpyroGroundPart {
+    vertices: number[][];
+    colors: number[][];
     lowVertices: number[][];
     lowColors: number[][];
-    lowFaces: SpyroGroundLowFace[];
-    vertices: number[][];
-    nearColors: number[][];
-    farColors: number[][];
-    faces: SpyroGroundFace[];
+    triangles: SpyroGroundTriangle[];
+    lowTriangles: LowTriangle[];
 }
 
-interface SpyroGroundMovingPart {
-    part: number;
-    group: number;
-    origin: number[];
-    center: number[];
+export interface SpyroGround {
+    parts: SpyroGroundPart[];
 }
 
-export interface SpyroGroundRecord {
-    movingParts: SpyroGroundMovingPart[];
-    parts: SpyroGroundPartRecord[];
-}
+const QUAD_UVS = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const TRIANGLE_UVS = [
+    [[0, 0], [1, 0], [0, 1]],
+    [[1, 0], [1, 1], [0, 0]],
+    [[1, 1], [0, 1], [1, 0]],
+    [[0, 1], [0, 0], [1, 1]]
+];
+const UNTEXTURED_UVS = [[0, 0], [0, 0], [0, 0], [0, 0]];
 
-function parseVertices(data: DataView, offset: number, count: number): number[][] {
+function parseVertices(data: DataView, offset: number, count: number, origin: number[], zScale: number): number[][] {
     const vertices: number[][] = Array(count);
     for (let i = 0; i < count; i++, offset += 4) {
         const w = data.getUint32(offset, true);
-        vertices[i] = [w >>> 21, (w >>> 10) & 0x7FF, w & 0x3FF];
+        vertices[i] = [(w >>> 21) + origin[0], ((w >>> 10) & 0x7FF) + origin[1], Math.floor((w & 0x3FF) * zScale) + origin[2]];
     }
     return vertices;
 }
 
-export function parseGround(section: ArrayBufferSlice, gameNumber: number): SpyroGroundRecord {
+export function parseGround(section: ArrayBufferSlice, textures: SpyroTextureRecord[], gameNumber: number): SpyroGround {
     const data = section.createDataView();
-    const movingParts: SpyroGroundMovingPart[] = [];
-    let listOffset = 0;
-    if (gameNumber > 1) {
-        listOffset = data.getUint32(0, true);
-        for (let offset = 4; offset < listOffset; offset += 28) {
-            movingParts.push({
-                part: data.getInt16(offset, true),
-                group: data.getInt16(offset + 0x02, true),
-                origin: [0, 4, 8].map((k) => data.getInt32(offset + 0x04 + k, true)),
-                center: [0, 4, 8].map((k) => data.getInt32(offset + 0x10 + k, true))
-            });
-        }
-    }
-
-    const parts: SpyroGroundPartRecord[] = [];
+    const listOffset = gameNumber > 1 ? data.getUint32(0, true) : 0;
+    const parts: SpyroGroundPart[] = [];
     const count = data.getUint32(listOffset, true);
     for (let i = 0; i < count; i++) {
         const start = data.getUint32(listOffset + 4 + i * 4, true);
-        const radius = data.getUint16(start + 0x04, true);
-        const radiusMask = gameNumber === 1 ? 0x1FFF : 0x0FFF;
+        const isWater = gameNumber > 1 && (data.getUint16(start + 0x04, true) & 0x1000) !== 0;
+        const origin = [data.getInt16(start + 0x0A, true), data.getInt16(start + 0x08, true), data.getInt16(start + 0x0E, true)];
         const lowVertexCount = data.getUint8(start + 0x10);
         const lowColorCount = data.getUint8(start + 0x11);
         const lowFaceCount = data.getUint8(start + 0x12);
@@ -97,81 +64,77 @@ export function parseGround(section: ArrayBufferSlice, gameNumber: number): Spyr
         const faceCount = data.getUint8(start + 0x16);
         let offset = start + 0x1C;
 
-        const lowVertices = parseVertices(data, offset, lowVertexCount);
+        const lowVertices = parseVertices(data, offset, lowVertexCount, origin, gameNumber === 1 ? 1 : 2);
         offset += lowVertexCount * 4;
         const lowColors = parseColors(data, offset, lowColorCount);
         offset += lowColorCount * 4;
-        const lowFaces: SpyroGroundLowFace[] = [];
+        const lowTriangles: LowTriangle[] = [];
         for (let j = 0; j < lowFaceCount; j++, offset += 8) {
             const w0 = data.getUint32(offset, true);
             const w1 = data.getUint32(offset + 4, true);
+            let v: number[], c: number[], blendMode = SpyroBlendMode.OPAQUE;
             if (gameNumber === 1) {
-                lowFaces.push({
-                    vertices: [26, 20, 14, 8].map((shift) => (w0 >>> shift) & 0x3F),
-                    colors: [26, 20, 14, 8].map((shift) => (w1 >>> shift) & 0x3F),
-                    twoSided: (w0 & 0x80) !== 0,
-                    depth: w0 & 0x1F,
-                    sort: (w1 >>> 3) & 0x1F,
-                    translucent: (w1 & 0x04) !== 0,
-                    blendMode: w1 & 3
-                });
+                v = [26, 20, 14, 8].map((shift) => (w0 >>> shift) & 0x3F);
+                c = [26, 20, 14, 8].map((shift) => (w1 >>> shift) & 0x3F);
+                if (w1 & 0x04) {
+                    blendMode = w1 & 3;
+                }
             } else {
-                lowFaces.push({
-                    vertices: [24, 17, 10, 3].map((shift) => (w0 >>> shift) & 0x7F),
-                    colors: [25, 18, 11, 4].map((shift) => (w1 >>> shift) & 0x7F),
-                    twoSided: (w0 >>> 31) !== 0,
-                    depth: 0,
-                    sort: w1 & 0x0F,
-                    translucent: false,
-                    blendMode: 0
-                });
+                v = [24, 17, 10, 3].map((shift) => (w0 >>> shift) & 0x7F);
+                c = [25, 18, 11, 4].map((shift) => (w1 >>> shift) & 0x7F);
+            }
+            lowTriangles.push({ vertices: [v[0], v[1], v[2]], colors: [c[0], c[1], c[2]], blendMode });
+            if (v[2] !== v[3]) {
+                lowTriangles.push({ vertices: [v[1], v[3], v[2]], colors: [c[1], c[3], c[2]], blendMode });
             }
         }
 
-        const vertices = parseVertices(data, offset, vertexCount);
+        const vertices = parseVertices(data, offset, vertexCount, origin, gameNumber === 1 ? 1 : isWater ? 0.25 : 2);
         offset += vertexCount * 4;
-        const nearColors = parseColors(data, offset, colorCount);
-        offset += colorCount * 4;
-        const farColors = parseColors(data, offset, colorCount);
-        offset += colorCount * 4;
-        const faces: SpyroGroundFace[] = [];
+        const colors = parseColors(data, offset, colorCount);
+        offset += colorCount * 8;
+        const triangles: SpyroGroundTriangle[] = [];
         for (let j = 0; j < faceCount; j++, offset += 16) {
             const w08 = data.getUint32(offset + 0x08, true);
             const w0C = data.getUint32(offset + 0x0C, true);
-            const corners = [3, 2, 1, 0].map((k) => data.getUint8(offset + k));
-            const colors = [3, 2, 1, 0].map((k) => data.getUint8(offset + 0x04 + k));
+            const v = [3, 2, 1, 0].map((k) => data.getUint8(offset + k));
+            const c = [3, 2, 1, 0].map((k) => data.getUint8(offset + 0x04 + k));
+            let textureIndex: number | null, rotation: number, sort: number, otherSide: boolean;
+            let blendMode = SpyroBlendMode.OPAQUE;
             if (gameNumber === 1) {
-                const texture = (w08 & 0xFF) === 0xFF ? null : w08 & 0x7F;
-                faces.push({
-                    vertices: corners, colors, texture,
-                    translucent: texture !== null && (w08 & 0x80) !== 0,
-                    rotation: (w08 >>> 8) & 3,
-                    sort: (w0C >>> 3) & 7,
-                    otherSide: (w0C & 0x02) !== 0,
-                    twoSided: (w0C & 0x04) !== 0
-                });
+                textureIndex = (w08 & 0xFF) === 0xFF ? null : w08 & 0x7F;
+                if (textureIndex !== null && (w08 & 0x80) !== 0) {
+                    blendMode = textures[textureIndex].blendMode;
+                }
+                rotation = (w08 >>> 8) & 3;
+                sort = (w0C >>> 3) & 7;
+                otherSide = false;
             } else {
-                faces.push({
-                    vertices: corners, colors,
-                    texture: w0C & 0x7F,
-                    translucent: false,
-                    rotation: (w0C >>> 12) & 3,
-                    sort: (w0C >>> 7) & 7,
-                    otherSide: (w0C & 0x400) !== 0,
-                    twoSided: (w0C & 0x800) !== 0
-                });
+                textureIndex = w0C & 0x7F;
+                if (textures[textureIndex].translucent) {
+                    blendMode = textures[textureIndex].blendMode;
+                }
+                rotation = (w0C >>> 12) & 3;
+                sort = (w0C >>> 7) & 7;
+                otherSide = (w0C & 0x400) !== 0;
+            }
+            const isTriangle = v[2] === v[3];
+            const uvs = textureIndex === null ? UNTEXTURED_UVS : isTriangle ? TRIANGLE_UVS[rotation] : QUAD_UVS;
+            const triangle = (a: number, b: number, d: number) => triangles.push({
+                vertices: [v[a], v[b], v[d]], colors: [c[a], c[b], c[d]], uvs: [uvs[a], uvs[b], uvs[d]],
+                textureIndex, isWater, blendMode, corners: v, depthBias: 4 * sort
+            });
+            if (!isTriangle) {
+                triangle(3, 2, 1);
+                triangle(3, 1, 0);
+            } else if (otherSide) {
+                triangle(0, 1, 2);
+            } else {
+                triangle(2, 1, 0);
             }
         }
 
-        parts.push({
-            center: [data.getInt16(start + 0x02, true), data.getInt16(start, true), data.getInt16(start + 0x06, true)],
-            radius: radius & radiusMask,
-            flags: radius & ~radiusMask,
-            origin: [data.getInt16(start + 0x0A, true), data.getInt16(start + 0x08, true), data.getInt16(start + 0x0E, true)],
-            firstFace: data.getUint16(start + 0x0C, true),
-            options: data.getUint8(start + 0x13),
-            lowVertices, lowColors, lowFaces, vertices, nearColors, farColors, faces
-        });
+        parts.push({ vertices, colors, lowVertices, lowColors, triangles, lowTriangles });
     }
-    return { movingParts, parts };
+    return { parts };
 }

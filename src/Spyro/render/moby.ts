@@ -10,7 +10,7 @@ import { GfxRenderHelper } from "../../gfx/render/GfxRenderHelper";
 import { GfxRenderInst, GfxRenderInstManager } from "../../gfx/render/GfxRenderInstManager";
 import { getMatrixAxisX, getMatrixAxisY, getMatrixAxisZ, getMatrixTranslation, transformVec3Mat4w0 } from "../../MathHelpers";
 import { ViewerRenderInput } from "../../viewer";
-import { SpyroMobyAnimation, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel, SpyroMobyVariant, SpyroShinyMode } from "../moby";
+import { SpyroMobyAnimation, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel, SpyroShinyMode } from "../bin/moby";
 import { createIndexBuffer, fillSceneParams, makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroDrawPass, SpyroTexture } from "../render";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
 import { SpyroBlendMode } from "../bin/texture";
@@ -57,23 +57,6 @@ function toShinyColor(color: number[]): vec4 {
     return vec4.fromValues(r / 255, g / 255, b / 255, a / 255);
 }
 
-export function packMobyAttributes(mesh: SpyroMobyMesh, variant: SpyroMobyVariant, texture: SpyroTextureData | null): Uint8Array {
-    const attributes = new Uint8Array(mesh.cornerCount * ATTRIBUTE_STRIDE);
-    const view = new DataView(attributes.buffer);
-    const width = texture?.width ?? 1;
-    const height = texture?.height ?? 1;
-    for (let i = 0; i < mesh.cornerCount; i++) {
-        const offset = i * ATTRIBUTE_STRIDE;
-        attributes.set(variant.colors.subarray(i * 3, i * 3 + 3), offset);
-        attributes[offset + 3] = 255;
-        view.setUint16(offset + 4, Math.round(variant.uvs[i * 2] / width * 65535), true);
-        view.setUint16(offset + 6, Math.round(variant.uvs[i * 2 + 1] / height * 65535), true);
-        view.setInt16(offset + 8, variant.spriteOffsets[i * 2], true);
-        view.setInt16(offset + 10, variant.spriteOffsets[i * 2 + 1], true);
-    }
-    return attributes;
-}
-
 class MobyMeshBuffers {
     private positionBuffer: GfxBuffer;
     private attributeBuffer: GfxBuffer;
@@ -87,7 +70,20 @@ class MobyMeshBuffers {
         this.positionBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, positions.buffer);
 
         const attributes = new Uint8Array(mesh.variants.length * mesh.cornerCount * ATTRIBUTE_STRIDE);
-        mesh.variants.forEach((v, i) => attributes.set(packMobyAttributes(mesh, v, texture), i * mesh.cornerCount * ATTRIBUTE_STRIDE));
+        const view = new DataView(attributes.buffer);
+        const width = texture?.width ?? 1;
+        const height = texture?.height ?? 1;
+        mesh.variants.forEach((variant, v) => {
+            for (let i = 0; i < mesh.cornerCount; i++) {
+                const offset = (v * mesh.cornerCount + i) * ATTRIBUTE_STRIDE;
+                attributes.set(variant.colors.subarray(i * 3, i * 3 + 3), offset);
+                attributes[offset + 3] = 255;
+                view.setUint16(offset + 4, Math.round(variant.uvs[i * 2] / width * 65535), true);
+                view.setUint16(offset + 6, Math.round(variant.uvs[i * 2 + 1] / height * 65535), true);
+                view.setInt16(offset + 8, variant.spriteOffsets[i * 2], true);
+                view.setInt16(offset + 10, variant.spriteOffsets[i * 2 + 1], true);
+            }
+        });
         this.attributeBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, attributes.buffer);
 
         const indexBufferFormat = mesh.cornerCount <= 0x10000 ? GfxFormat.U16_R : GfxFormat.U32_R;

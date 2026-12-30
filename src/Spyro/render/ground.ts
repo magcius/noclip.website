@@ -5,7 +5,7 @@ import { GfxDevice, GfxMegaStateDescriptor, GfxSamplerBinding, GfxSamplerDescrip
 import { GfxRenderCache } from "../../gfx/render/GfxRenderCache";
 import { GfxRenderInstManager } from "../../gfx/render/GfxRenderInstManager";
 import { SpyroBlendMode } from "../bin/texture";
-import { SpyroGroundPart, SpyroGroundTriangle } from "../ground";
+import { SpyroGroundPart, SpyroGroundTriangle } from "../bin/ground";
 import { makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroTexture } from "../render";
 import { getShaderFlags, SpyroShaderFlags } from "../shader";
 

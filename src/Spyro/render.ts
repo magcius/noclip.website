@@ -5,9 +5,9 @@ import { GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertex
 import { GfxInputLayout, GfxProgram, GfxTexture } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { ViewerRenderInput } from "../viewer";
-import { SpyroGround } from "./ground";
-import { SpyroPortal } from "./portal";
-import { SpyroMobyInstance, SpyroMobyModel } from "./moby";
+import { SpyroGround } from "./bin/ground";
+import { SpyroPortal } from "./bin/portal";
+import { SpyroMobyInstance, SpyroMobyModel } from "./bin/moby";
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, setSortKeyDepth } from "../gfx/render/GfxRenderInstManager";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
@@ -16,7 +16,7 @@ import { SpyroGroundRenderer } from "./render/ground";
 import { SpyroPortalRenderer } from "./render/portal";
 import { SpyroMobyRenderer } from "./render/moby";
 import { SpyroSkyRenderer } from "./render/sky";
-import { SpyroSkyMesh } from "./sky";
+import { SpyroSkyMesh } from "./bin/sky";
 import { SpyroShader, SpyroShaderFlags } from "./shader";
 
 export interface SpyroLevelData {
@@ -247,13 +247,13 @@ export class SpyroLevelRenderer {
     private groundRenderer: SpyroGroundRenderer;
     private skyRenderer: SpyroSkyRenderer;
 
-    constructor(cache: GfxRenderCache, data: SpyroLevelData) {
-        const scrolling = new Set(TILE_SCROLL_MAP[data.ground.gameNumber][data.ground.id] ?? []);
+    constructor(cache: GfxRenderCache, data: SpyroLevelData, gameNumber: number, id: number) {
+        const scrolling = new Set(TILE_SCROLL_MAP[gameNumber][id] ?? []);
         this.textures = data.textures.map((texture, i) => new SpyroTexture(cache.device, texture, `tile_${i}`, scrolling.has(i)));
 
         // speed is hardcoded for now to roughly match appearance in game
         // it's also not constant throughout each game, so these are averages
-        this.scrollSpeed = 0.001 * (data.ground.gameNumber === 1 ? 2.6 : 1.6);
+        this.scrollSpeed = 0.001 * (gameNumber === 1 ? 2.6 : 1.6);
 
         if (data.portals.length > 0) {
             this.portalRenderer = new SpyroPortalRenderer(cache, data.ground, data.portals, this.textures, SAMPLER);
