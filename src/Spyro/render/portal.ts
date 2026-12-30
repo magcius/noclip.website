@@ -10,7 +10,9 @@ import { clamp, getMatrixTranslation } from "../../MathHelpers";
 import { Destroyable } from "../../SceneBase";
 import { ViewerRenderInput } from "../../viewer";
 import { SpyroGround, SpyroMDLPolygon, SpyroPortal, SpyroPortalMode } from "../bin";
-import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyMesh, SpyroTexture } from "../render";
+import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroTexture } from "../render";
+import { buildSkyMesh } from "../sky";
+import { SpyroSkyBuffers } from "./sky";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
 import { SpyroBlendMode } from "../bin/texture";
 
@@ -48,7 +50,7 @@ interface StraddlerPass extends SpyroDrawPass {
 
 interface Draw {
     mode: SpyroPortalMode;
-    sky: SpyroSkyMesh;
+    sky: SpyroSkyBuffers;
     bounds: AABB;
     center: vec3;
     depthPoint: vec3;
@@ -115,7 +117,7 @@ export class SpyroPortalRenderer implements Destroyable {
         const mesh = new SpyroMesh(false);
         for (let i = 0; i < portals.length; i++) {
             const portal = portals[i];
-            const sky = portal.sky;
+            const sky = "parts" in portal.sky ? buildSkyMesh(portal.sky) : portal.sky;
             const points = portal.points;
             const bounds = new AABB();
             const center = vec3.create();
@@ -124,21 +126,21 @@ export class SpyroPortalRenderer implements Destroyable {
                 bounds.unionPoint(point);
                 vec3.scaleAndAdd(center, center, point, 1 / points.length);
             }
-            const vertices = points.map((p, index) => mesh.addVertex(i, index, 0, p, sky.backgroundColor));
+            const vertices = points.map((p, index) => mesh.addVertex(i, index, 0, p, sky.background));
             const outlineOffset = mesh.indices.length;
             for (let j = 1; j < vertices.length - 1; j++) {
                 mesh.indices.push(vertices[0], vertices[j], vertices[j + 1]);
             }
             this.draws.push({
                 mode: portal.mode,
-                sky: new SpyroSkyMesh(cache, sky),
+                sky: new SpyroSkyBuffers(cache, sky),
                 bounds,
                 center,
                 depthPoint: translatePositionToNoclip(vec3.create(), portal.depthPoint),
                 apex: translatePositionToNoclip(vec3.create(), points[2]),
                 edgeAngle: Math.atan2(points[points.length - 1][1] - points[0][1], points[points.length - 1][0] - points[0][0]),
                 twoSided: portal.doubleSided,
-                backgroundColor: vec3.fromValues(sky.backgroundColor[0] / 255, sky.backgroundColor[1] / 255, sky.backgroundColor[2] / 255),
+                backgroundColor: vec3.fromValues(sky.background[0] / 255, sky.background[1] / 255, sky.background[2] / 255),
                 outlineOffset,
                 outlineCount: mesh.indices.length - outlineOffset,
                 depthKey: 0

@@ -2,9 +2,11 @@ import { Destroyable, SceneContext, SceneDesc, SceneGroup } from "../SceneBase";
 import { SceneGfx, ViewerRenderInput } from "../viewer";
 import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
-import { buildGround, buildSky, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
+import { buildGround, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
+import { parseSky } from "./bin/sky";
 import { parseModelRecords, parseMobyRecords, parseSharedModelRecords } from "./bin/moby";
 import { buildMobyInstances, buildMobyModels, decodeReflection, SpyroMobyModel } from "./moby";
+import { buildSkyMesh } from "./sky";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { SpyroLevelData, SpyroLevelRenderer } from "./render";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
@@ -71,7 +73,7 @@ class Renderer implements SceneGfx {
     constructor(device: GfxDevice, data: SpyroLevelData) {
         this.renderHelper = new GfxRenderHelper(device);
         this.levelRenderer = new SpyroLevelRenderer(this.renderHelper.renderCache, data);
-        const [r, g, b] = data.sky.backgroundColor;
+        const [r, g, b] = data.sky.background;
         this.clearColor = colorNewFromRGBA(r / 255, g / 255, b / 255);
         const textures = [...this.levelRenderer.textures, ...this.levelRenderer.mobyRenderer.textures];
         this.textureHolder = new FakeTextureHolder(textures.map((t) => ({ gfxTexture: t.gfxTexture })));
@@ -195,7 +197,7 @@ class LevelDesc implements SceneDesc {
         const textureRecords = parseTextureRecords(rawData.textureTable.createDataView(), this.gameNumber);
         const textures = decodeTextures(vram, textureRecords);
         const ground = buildGround(rawData.ground.createDataView(), textureRecords, this.gameNumber, this.subfileID);
-        const sky = buildSky(rawData.sky.createDataView(), this.gameNumber);
+        const sky = buildSkyMesh(parseSky(rawData.sky, this.gameNumber));
 
         // temp restrict mobys to standard levels
         let isStandardLevel = false;

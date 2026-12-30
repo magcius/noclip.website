@@ -1,27 +1,29 @@
-import { mat4, ReadonlyMat4, ReadonlyVec4, vec3, vec4 } from "gl-matrix";
+import { ReadonlyMat4, ReadonlyVec4, vec3, vec4 } from "gl-matrix";
 import { setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
 import { fillMatrix4x4, fillVec4v } from "../gfx/helpers/UniformBufferHelpers";
-import { GfxCompareMode, GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertexBufferFrequency, GfxBindingLayoutDescriptor, GfxTexFilterMode, GfxWrapMode, GfxMipFilterMode, GfxIndexBufferDescriptor, GfxVertexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxBlendMode, GfxBlendFactor, GfxSamplerDescriptor, GfxTextureDimension, GfxTextureUsage } from "../gfx/platform/GfxPlatform";
+import { GfxDevice, GfxBufferUsage, GfxBufferFrequencyHint, GfxFormat, GfxVertexBufferFrequency, GfxBindingLayoutDescriptor, GfxTexFilterMode, GfxWrapMode, GfxMipFilterMode, GfxIndexBufferDescriptor, GfxVertexBufferDescriptor, GfxMegaStateDescriptor, GfxSamplerBinding, GfxBlendMode, GfxBlendFactor, GfxSamplerDescriptor, GfxTextureDimension, GfxTextureUsage } from "../gfx/platform/GfxPlatform";
 import { GfxInputLayout, GfxProgram, GfxTexture } from "../gfx/platform/GfxPlatformImpl";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { ViewerRenderInput } from "../viewer";
-import { SpyroGround, SpyroGroundPart, SpyroMDLPolygon, SpyroPortal, SpyroSky } from "./bin";
+import { SpyroGround, SpyroGroundPart, SpyroMDLPolygon, SpyroPortal } from "./bin";
 import { SpyroMobyInstance, SpyroMobyModel } from "./moby";
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, setSortKeyDepth } from "../gfx/render/GfxRenderInstManager";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
-import { Camera, computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
+import { Camera, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
 import { AABB } from "../Geometry";
 import { SpyroBlendMode } from "./bin/texture";
 import { SpyroTextureData, SpyroTexelClass } from "./texture";
 import { SpyroPortalRenderer } from "./render/portal";
 import { SpyroMobyRenderer } from "./render/moby";
+import { SpyroSkyRenderer } from "./render/sky";
+import { SpyroSkyMesh } from "./sky";
 import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
 
 export interface SpyroLevelData {
     ground: SpyroGround;
     textures: SpyroTextureData[];
-    sky: SpyroSky;
+    sky: SpyroSkyMesh;
     portals: SpyroPortal[];
     mobyInstances: SpyroMobyInstance[];
     mobyModels: Map<number, SpyroMobyModel>;
@@ -82,7 +84,6 @@ interface DrawGroup {
 }
 
 const SORT_MAX_DEPTH = 0x40000;
-const MEGA_STATE_SKY: Partial<GfxMegaStateDescriptor> = { depthCompare: GfxCompareMode.Always, depthWrite: false };
 const MEGA_STATE_BLEND: Partial<GfxMegaStateDescriptor>[] = [
     makeBlendMegaState(GfxBlendFactor.OneMinusSrcAlpha), // average
     makeBlendMegaState(GfxBlendFactor.One), // additive
@@ -100,7 +101,6 @@ const UV_NONE = [0, 0];
 const BINDING_LAYOUTS: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 1, numSamplers: 1 }];
 const FADE_NONE = vec4.create();
 const SCRATCH_POSITION = vec3.create();
-const SCRATCH_VIEW = mat4.create();
 const TILE_SCROLL_MAP: Record<number, Record<number, number[]>> = {
     1: {
         11: [23], 13: [31], 17: [1], 27: [31], 35: [51], 37: [35],
@@ -185,7 +185,7 @@ export function submitDrawPass(renderInstManager: GfxRenderInstManager, pass: Sp
     renderInstManager.submitRenderInst(renderInst);
 }
 
-export function createIndexBuffer(device: GfxDevice, indices: number[], format: GfxFormat): GfxIndexBufferDescriptor {
+export function createIndexBuffer(device: GfxDevice, indices: ArrayLike<number>, format: GfxFormat): GfxIndexBufferDescriptor {
     const data = format === GfxFormat.U16_R ? new Uint16Array(indices.length + (indices.length & 1)) : new Uint32Array(indices.length);
     data.set(indices);
     return { buffer: createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, data.buffer), byteOffset: 0 };
@@ -273,62 +273,6 @@ export class SpyroMesh {
         });
 
         return new SpyroBuffers(inputLayout, vertexBuffer, indexBuffer);
-    }
-}
-
-export class SpyroSkyMesh {
-    private drawCount: number;
-    private buffers: SpyroBuffers;
-
-    constructor(cache: GfxRenderCache, sky: SpyroSky) {
-        // combine all parts into a single mesh
-        const mesh = new SpyroMesh(false);
-        for (let i = 0; i < sky.parts.length; i++) {
-            const part = sky.parts[i];
-            for (const polygon of part.polygons) {
-                for (let j = 0; j < 3; j++) {
-                    const vi = polygon.vertices[j], ci = polygon.colors[j];
-                    mesh.indices.push(mesh.addVertex(i, vi, ci, part.vlut[vi], part.clut[ci]));
-                }
-            }
-        }
-        this.drawCount = mesh.indices.length;
-        this.buffers = mesh.buildBuffers(cache);
-    }
-
-    public setOnRenderInst(renderInst: GfxRenderInst, clip: ReadonlyMat4, fade?: ReadonlyVec4): void {
-        fillSceneParams(renderInst, clip, 0, fade);
-        this.buffers.setOnRenderInst(renderInst);
-        renderInst.setDrawCount(this.drawCount);
-    }
-
-    public destroy(device: GfxDevice) {
-        this.buffers.destroy(device);
-    }
-}
-
-class SkyRenderer {
-    private program: GfxProgram;
-    private mesh: SpyroSkyMesh;
-
-    constructor(cache: GfxRenderCache, sky: SpyroSky) {
-        this.program = cache.createProgram(new SpyroShader(SpyroShaderFlags.NONE));
-        this.mesh = new SpyroSkyMesh(cache, sky);
-    }
-
-    public prepareToRender(renderInstManager: GfxRenderInstManager, viewerInput: ViewerRenderInput) {
-        const renderInst = renderInstManager.newRenderInst();
-        renderInst.setGfxProgram(this.program);
-        renderInst.setMegaStateFlags(MEGA_STATE_SKY);
-        renderInst.sortKey = makeSortKey(GfxRendererLayer.BACKGROUND);
-        computeViewMatrixSkybox(SCRATCH_VIEW, viewerInput.camera);
-        mat4.mul(SCRATCH_VIEW, viewerInput.camera.projectionMatrix, SCRATCH_VIEW);
-        this.mesh.setOnRenderInst(renderInst, SCRATCH_VIEW);
-        renderInstManager.submitRenderInst(renderInst);
-    }
-
-    public destroy(device: GfxDevice) {
-        this.mesh.destroy(device);
     }
 }
 
@@ -457,7 +401,7 @@ export class SpyroLevelRenderer {
     public portalRenderer: SpyroPortalRenderer | null = null;
     private scrollSpeed: number;
     private groundRenderer: GroundRenderer;
-    private skyRenderer: SkyRenderer;
+    private skyRenderer: SpyroSkyRenderer;
 
     constructor(cache: GfxRenderCache, data: SpyroLevelData) {
         const scrolling = new Set(TILE_SCROLL_MAP[data.ground.gameNumber][data.ground.id] ?? []);
@@ -471,7 +415,7 @@ export class SpyroLevelRenderer {
             this.portalRenderer = new SpyroPortalRenderer(cache, data.ground, data.portals, this.textures, SAMPLER);
         }
         this.groundRenderer = new GroundRenderer(cache, data.ground.parts, this.textures, this.portalRenderer?.hiddenPolygons ?? new Set());
-        this.skyRenderer = new SkyRenderer(cache, data.sky);
+        this.skyRenderer = new SpyroSkyRenderer(cache, data.sky);
         this.mobyRenderer = new SpyroMobyRenderer(cache, data.mobyInstances, data.mobyModels, data.sharedMobyModels, data.metalTexture, SAMPLER, MEGA_STATE_BLEND);
     }
 

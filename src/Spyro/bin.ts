@@ -1,5 +1,7 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { parseVRAMImage, SpyroBlendMode, SpyroTextureRecord, SpyroVRAMImage } from "./bin/texture";
+import { parseSky, SpyroSkyRecord } from "./bin/sky";
+import { SpyroSkyMesh } from "./sky";
 
 export const SPYRO_POSITION_SCALE = 1.0 / 16.0;
 const PORTAL_DEPTH_OFFSET = 1344;
@@ -12,12 +14,6 @@ const UV_UNTEXTURED = [[0, 0], [0, 0], [0, 0], [0, 0]];
 interface Polygon {
     vertices: number[];
     colors: number[];
-}
-
-interface SkyPart {
-    vlut: number[][];
-    clut: number[][];
-    polygons: Polygon[];
 }
 
 export interface SpyroGround {
@@ -80,14 +76,9 @@ export const enum SpyroPortalMode {
 export interface SpyroPortal {
     mode: SpyroPortalMode;
     points: number[][]; // absolute positions for stencil outline
-    sky: SpyroSky;
+    sky: SpyroSkyRecord | SpyroSkyMesh;
     depthPoint: number[];
     doubleSided: boolean;
-}
-
-export interface SpyroSky {
-    backgroundColor: number[];
-    parts: SkyPart[];
 }
 
 class Parser {
@@ -187,10 +178,6 @@ function unpackVertices(data: DataView, offset: number, count: number, origin: n
     return vertices;
 }
 
-function unpackSkyIndices(b1: number, b2: number, b3: number, b4: number): number[] {
-    return [(b1 >> 2) | ((b2 & 15) << 6), (b2 >> 4) | ((b3 & 63) << 4), (b3 >> 6) | (b4 << 2)];
-}
-
 function unpackGroundLODIndices(data: DataView, offset: number, gameNumber: number): { v: number[], c: number[] } {
     if (gameNumber === 1) {
         const unpack = (b0: number, b1: number, b2: number) => [b0 & 63, (b0 >> 6) | ((b1 & 15) << 2), (b1 >> 4) | ((b2 & 3) << 4), b2 >> 2];
@@ -207,87 +194,6 @@ function unpackGroundLODIndices(data: DataView, offset: number, gameNumber: numb
     };
 }
 
-function buildSkyPart(data: DataView, offset: number, gameNumber: number): SkyPart {
-    const globalY = data.getInt16(offset + 8, true);
-    const globalZ = data.getInt16(offset + 10, true);
-    const globalX = data.getInt16(offset + 14, true);
-    let vertexCount: number, colorCount: number, polyCount: number;
-    if (gameNumber === 1) {
-        // header (24)
-        vertexCount = data.getUint16(offset + 12, true);
-        polyCount = data.getUint16(offset + 16, true);
-        colorCount = data.getUint16(offset + 18, true);
-        offset += 24;
-    } else {
-        // header (20)
-        vertexCount = data.getUint8(offset + 12);
-        colorCount = data.getUint8(offset + 13);
-        polyCount = data.getUint16(offset + 18, true);
-        offset += 20;
-    }
-
-    // vertices (4)
-    const vlut = unpackVertices(data, offset, vertexCount, [globalX, -globalY, -globalZ]);
-    offset += vertexCount * 4;
-
-    // colors (4)
-    const clut = parseColors(data, offset, colorCount);
-    offset += colorCount * 4;
-
-    // polygons (8 for s1, s2/s3 is variable size)
-    let polygons: Polygon[];
-    if (gameNumber === 1) {
-        polygons = Array(polyCount);
-        for (let i = 0; i < polyCount; i++, offset += 8) {
-            const vertices = unpackSkyIndices(data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2), data.getUint8(offset + 3));
-            const colors = unpackSkyIndices(data.getUint8(offset + 4), data.getUint8(offset + 5), data.getUint8(offset + 6), data.getUint8(offset + 7));
-            polygons[i] = { vertices, colors };
-        }
-    } else {
-        polygons = [];
-        let pointer = offset;
-        let seeker = offset + polyCount;
-        for (let i = polyCount; i > 3; i -= 4) {
-            const b1 = data.getUint8(pointer);
-            const b2 = data.getUint8(pointer + 1);
-            const b3 = data.getUint8(pointer + 2);
-            let c0 = (b1 >> 3) | ((b2 & 3) << 5);
-            let c1 = (b2 >> 2) | ((b3 & 1) << 6);
-            const c2 = b3 >> 1;
-            let v0 = data.getUint8(pointer + 3);
-            pointer += 4;
-
-            let v1 = data.getUint8(seeker);
-            const v2 = data.getUint8(seeker + 1);
-            seeker += 2;
-
-            polygons.push({ vertices: [v0, v1, v2], colors: [c0, c1, c2] });
-
-            let v3Base = v0;
-            let c3Base = c0;
-            for (let j = 0; j < (b1 & 7); j++) {
-                const v2New = data.getUint8(seeker);
-                const cm = data.getUint8(seeker + 1);
-                const c2New = cm & 127;
-
-                polygons.push({ vertices: [v0, v1, v2New], colors: [c0, c1, c2New] });
-
-                if ((cm & 128) > 0) {
-                    v1 = v3Base;
-                    c1 = c3Base;
-                }
-                v3Base = v2New;
-                c3Base = c2New;
-                v0 = v2New;
-                c0 = c2New;
-                seeker += 2;
-            }
-        }
-    }
-
-    return { vlut, clut, polygons };
-}
-
 function parsePortals(subfile2: Parser): SpyroPortal[] {
     const portals: SpyroPortal[] = [];
     const portalCount = subfile2.getUint32();
@@ -300,7 +206,7 @@ function parsePortals(subfile2: Parser): SpyroPortal[] {
             points.push([subfile2.getInt32At(p) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 4) * SPYRO_POSITION_SCALE, subfile2.getInt32At(p + 8) * SPYRO_POSITION_SCALE]);
         }
         subfile2.skip(32 + pointCount * 12 + 20);
-        const sky = buildSky(subfile2.readSection().createDataView(), 1);
+        const sky = parseSky(subfile2.readSection(), 1);
         portals.push({ mode: SpyroPortalMode.SKYBOX, points, sky, depthPoint: points[0], doubleSided: true });
     }
     return portals;
@@ -334,29 +240,32 @@ function parsePortals2(data: ArrayBufferSlice): SpyroPortal[] {
     return portals;
 }
 
-function parsePortalSky2(view: DataView, offset: number): SpyroSky {
-    const backgroundColor = parseColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
+function parsePortalSky2(view: DataView, offset: number): SpyroSkyMesh {
+    const background = parseColors(view, offset + view.getUint32(offset + 12, true), 1)[0];
     offset += 0x3C;
-    const vertexCount = view.getUint32(offset, true);
     const vertexOffset = offset + view.getUint32(offset + 4, true);
-    const vlut: number[][] = Array(vertexCount);
-    for (let i = 0; i < vertexCount; i++) {
-        const w = view.getInt32(vertexOffset + i * 4, true);
-        const x = view.getInt16(vertexOffset + i * 4, true);
-        vlut[i] = [x / 32, 0, ((w - x) >> 16) / 32];
+    const colorOffset = offset + view.getUint32(offset + 12, true);
+    const faceCount = view.getUint32(offset + 16, true);
+    const faceOffset = offset + view.getUint32(offset + 20, true);
+    const positions = new Float32Array(faceCount * 9);
+    const colors = new Uint8Array(faceCount * 9);
+    const indices = new Uint32Array(faceCount * 3);
+    for (let i = 0; i < faceCount; i++) {
+        const v = view.getUint32(faceOffset + i * 8, true);
+        const c = view.getUint32(faceOffset + i * 8 + 4, true);
+        for (let j = 0; j < 3; j++) {
+            const shift = 20 - j * 10;
+            const index = i * 3 + j;
+            const w = view.getInt32(vertexOffset + ((v >>> shift) & 1023) * 4, true);
+            const x = w << 16 >> 16;
+            positions[index * 3] = x / 32;
+            positions[index * 3 + 1] = ((w - x) >> 16) / 32;
+            const color = colorOffset + ((c & 0x80000000) ? (c >>> 20) & 1023 : (c >>> shift) & 1023) * 4;
+            colors.set([view.getUint8(color), view.getUint8(color + 1), view.getUint8(color + 2)], index * 3);
+            indices[index] = index;
+        }
     }
-    const clut = parseColors(view, offset + view.getUint32(offset + 12, true), view.getUint32(offset + 8, true));
-    const polyCount = view.getUint32(offset + 16, true);
-    const polyOffset = offset + view.getUint32(offset + 20, true);
-    const polygons: Polygon[] = Array(polyCount);
-    for (let i = 0; i < polyCount; i++) {
-        const v = view.getUint32(polyOffset + i * 8, true);
-        const c = view.getUint32(polyOffset + i * 8 + 4, true);
-        const vertices = [(v >>> 20) & 1023, (v >>> 10) & 1023, v & 1023];
-        const colors = (c & 0x80000000) ? [(c >>> 20) & 1023, (c >>> 20) & 1023, (c >>> 20) & 1023] : [(c >>> 20) & 1023, (c >>> 10) & 1023, c & 1023];
-        polygons[i] = { vertices, colors };
-    }
-    return { backgroundColor, parts: [{ vlut, clut, polygons }] };
+    return { background, positions, colors, indices };
 }
 
 function parseModelTable(data: ArrayBufferSlice, baseOffset: number, gameNumber: number): SpyroModelTable {
@@ -392,22 +301,6 @@ export function parseColors(data: DataView, offset: number, count: number): numb
         colors[i] = [data.getUint8(offset), data.getUint8(offset + 1), data.getUint8(offset + 2)];
     }
     return colors;
-}
-
-export function buildSky(data: DataView, gameNumber: number): SpyroSky {
-    const backgroundColor = [data.getUint8(0), data.getUint8(1), data.getUint8(2)];
-    const partCount = data.getUint32(4, true);
-    let pointer = 8;
-    const parts: SkyPart[] = [];
-    for (let i = 0; i < partCount; i++) {
-        const offset = data.getUint32(pointer, true);
-        pointer += 4;
-        if (offset === 0 || offset >= data.byteLength) {
-            break;
-        }
-        parts.push(buildSkyPart(data, offset, gameNumber));
-    }
-    return { backgroundColor, parts };
 }
 
 export function buildGround(data: DataView, textures: SpyroTextureRecord[], gameNumber: number, id: number): SpyroGround {
@@ -631,7 +524,6 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
     let sky = EMPTY_ARRAYBUFFERSLICE;
     let mobyInstances = EMPTY_ARRAYBUFFERSLICE;
     let modelTable: SpyroModelTable | null = null;
-    let reflection: SpyroReflection | null = null;
 
     const subfile2 = new Parser(file.getSubfile(1));
     const textureTable = subfile2.readSection();
@@ -678,78 +570,49 @@ export function parseSubfile2(data: ArrayBufferSlice, gameNumber: number, levelN
         }
     }
 
-    // sublevels' second subfile (up to 3)
-    if (gameNumber === 3 && levelNumber > 0) {
-        const i = [5, 7, 9][levelNumber - 1];
-        const sf = file.getSubfile(i);
-        if (sf.byteLength > 0) {
-            reflection = parseReflection(sf, gameNumber);
-            const subfile = new Parser(sf);
-            subfile.skip(48);
-            const skySection = subfile.readSection();
-            if (skySection.byteLength > 8) {
-                sky = skySection;
-            } else {
-                // most sublevels use will their parent's sky
+    const scene = file.getSubfile(gameNumber === 3 && levelNumber > 0 ? [5, 7, 9][levelNumber - 1] : 3);
+    const reflection = parseReflection(scene, gameNumber);
+    if (scene.byteLength === 0) {
+        console.warn("Could not find scene for sublevel", levelNumber);
+    } else if (!isFlyover) {
+        const subfile4 = new Parser(scene);
+        // some sort of header
+        if (gameNumber === 3) {
+            subfile4.skip(48);
+            const sceneSky = subfile4.readSection();
+            if (sceneSky.byteLength > 0) {
+                sky = sceneSky;
             }
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection(); // help text
-            subfile.skipSection();
-            subfile.skipSection();
-            subfile.skipSection();
-            mobyInstances = subfile.readSection();
         } else {
-            console.warn("Could not find second subfile for sublevel", levelNumber);
-        }
-    }
-
-    // always read for s2 and only for s3 if not a sublevel
-    if (gameNumber === 2 || (gameNumber === 3 && levelNumber === 0)) {
-        const subfile4 = new Parser(file.getSubfile(3));
-        if (!isFlyover) {
-            // some sort of header
-            if (gameNumber === 3) {
-                subfile4.skip(48);
+            // weird fix for s2
+            subfile4.skip(25);
+            const unk = subfile4.getUint8();
+            if (unk === 0xFF) {
+                subfile4.skip(18);
             } else {
-                // weird fix for s2
-                subfile4.skip(25);
-                const unk = subfile4.getUint8();
-                if (unk === 0xFF) {
-                    subfile4.skip(18);
-                } else {
-                    subfile4.skip(-6);
-                }
+                subfile4.skip(-6);
             }
             subfile4.skipSection();
-            subfile4.skipSection();
-            subfile4.skipSection();
-            subfile4.skipSection();
-            subfile4.skipSection();
-            subfile4.skipSection();
-            subfile4.skipSection();
-            subfile4.skipSection();
-            if (gameNumber === 3) {
-                subfile4.skipSection(); // help text
-                subfile4.skipSection();
-                subfile4.skipSection();
-                subfile4.skipSection();
-            }
-            mobyInstances = subfile4.readSection();
-            // a bunch of padding then the dialogue section
         }
+        subfile4.skipSection();
+        subfile4.skipSection();
+        subfile4.skipSection();
+        subfile4.skipSection();
+        subfile4.skipSection();
+        subfile4.skipSection();
+        subfile4.skipSection();
+        if (gameNumber === 3) {
+            subfile4.skipSection(); // help text
+            subfile4.skipSection();
+            subfile4.skipSection();
+            subfile4.skipSection();
+        }
+        mobyInstances = subfile4.readSection();
+        // a bunch of padding then the dialogue section
     }
 
     if (modelTable === null) {
         modelTable = parseModelTable(data, [0x40, 0xA0][gameNumber - 2], gameNumber);
-    }
-    if (reflection === null) {
-        reflection = parseReflection(file.getSubfile(3), gameNumber);
     }
     return { vram, vramImages, textureTable, ground, sky, mobyInstances, portals, modelTable: modelTable, reflection };
 }
