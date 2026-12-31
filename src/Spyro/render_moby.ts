@@ -1,20 +1,21 @@
 import { mat4, ReadonlyMat4, vec3, vec4 } from "gl-matrix";
-import { computeViewSpaceDepthFromWorldSpacePoint } from "../../Camera";
-import { AABB } from "../../Geometry";
-import { createBufferFromData } from "../../gfx/helpers/BufferHelpers";
-import { fillMatrix4x4, fillVec3v, fillVec4v } from "../../gfx/helpers/UniformBufferHelpers";
-import { GfxBindingLayoutDescriptor, GfxBuffer, GfxBufferFrequencyHint, GfxBufferUsage, GfxCullMode, GfxDevice, GfxFormat, GfxFrontFaceMode, GfxIndexBufferDescriptor, GfxMegaStateDescriptor, GfxSampler, GfxSamplerBinding, GfxSamplerDescriptor, GfxVertexBufferFrequency, GfxWrapMode } from "../../gfx/platform/GfxPlatform";
-import { GfxInputLayout } from "../../gfx/platform/GfxPlatformImpl";
-import { GfxRenderCache } from "../../gfx/render/GfxRenderCache";
-import { GfxRenderHelper } from "../../gfx/render/GfxRenderHelper";
-import { GfxRenderInst, GfxRenderInstManager } from "../../gfx/render/GfxRenderInstManager";
-import { getMatrixAxisX, getMatrixAxisY, getMatrixAxisZ, getMatrixTranslation, transformVec3Mat4w0 } from "../../MathHelpers";
-import { ViewerRenderInput } from "../../viewer";
-import { SpyroMobyAnimation, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel, SpyroShinyMode } from "../bin/moby";
-import { createIndexBuffer, fillSceneParams, makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroDrawPass, SpyroTexture } from "../render";
-import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
-import { SpyroBlendMode } from "../bin/texture";
-import { SpyroTextureData } from "../texture";
+import { computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
+import { AABB } from "../Geometry";
+import { createBufferFromData } from "../gfx/helpers/BufferHelpers";
+import { fillMatrix4x4, fillVec3v, fillVec4v } from "../gfx/helpers/UniformBufferHelpers";
+import { GfxBindingLayoutDescriptor, GfxBuffer, GfxBufferFrequencyHint, GfxBufferUsage, GfxCullMode, GfxDevice, GfxFormat, GfxFrontFaceMode, GfxIndexBufferDescriptor, GfxMegaStateDescriptor, GfxSampler, GfxSamplerBinding, GfxSamplerDescriptor, GfxVertexBufferFrequency, GfxWrapMode } from "../gfx/platform/GfxPlatform";
+import { GfxInputLayout } from "../gfx/platform/GfxPlatformImpl";
+import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
+import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
+import { GfxRenderInst, GfxRenderInstManager } from "../gfx/render/GfxRenderInstManager";
+import { getMatrixAxisX, getMatrixAxisY, getMatrixAxisZ, getMatrixTranslation, transformVec3Mat4w0 } from "../MathHelpers";
+import { ViewerRenderInput } from "../viewer";
+import { SpyroMobyAnimation, SpyroMobyDrawGroup, SpyroMobyFrame, SpyroMobyInstance, SpyroMobyMesh, SpyroMobyModel, SpyroShinyMode } from "./bin_moby";
+import { createIndexBuffer, fillSceneParams, makeDrawPass, submitDrawPass, translatePositionToNoclip, SpyroDrawPass, SpyroTexture } from "./render";
+import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
+import { SpyroBlendMode } from "./bin_texture";
+import { SpyroTextureData } from "./texture";
+import { Destroyable } from "../SceneBase";
 
 interface MobyDraw {
     buffers: MobyMeshBuffers;
@@ -57,7 +58,7 @@ function toShinyColor(color: number[]): vec4 {
     return vec4.fromValues(r / 255, g / 255, b / 255, a / 255);
 }
 
-class MobyMeshBuffers {
+class MobyMeshBuffers implements Destroyable {
     private positionBuffer: GfxBuffer;
     private attributeBuffer: GfxBuffer;
     private indexBuffer: GfxIndexBufferDescriptor;
@@ -122,7 +123,7 @@ class MobyMeshBuffers {
     }
 }
 
-class MobyModelRenderer {
+class MobyModelRenderer implements Destroyable {
     public texture: SpyroTexture | null = null;
     public bounds: AABB[];
     public meshes: (MobyMeshBuffers | null)[];
@@ -226,7 +227,7 @@ class MobyModelRenderer {
     }
 }
 
-export class SpyroMobyRenderer {
+export class SpyroMobyRenderer implements Destroyable {
     public visible: boolean = true;
     public showHidden: boolean = false;
     public difficulty: number = 1;

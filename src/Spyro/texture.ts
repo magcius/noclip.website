@@ -1,15 +1,5 @@
 import ArrayBufferSlice from "../ArrayBufferSlice";
-import { unpackCLUT, unpackPage, SpyroTextureRecord, SpyroBitDepth, SpyroTexturePage, SpyroTextureHeader, VRAM_IMAGE_WIDTH, VRAM_IMAGE_X, SpyroVRAMImage } from "./bin/texture";
-
-const TEXEL_ALPHA_TRANSPARENT = 0;
-const TEXEL_ALPHA_STP = 128;
-const TEXEL_ALPHA_OPAQUE = 255;
-
-export enum SpyroTexelClass {
-    TRANSPARENT = 1 << 0,
-    STP = 1 << 1,
-    OPAQUE = 1 << 2,
-}
+import { unpackCLUT, unpackPage, SpyroTextureRecord, SpyroBitDepth, SpyroTexturePage, SpyroTextureHeader, VRAM_IMAGE_WIDTH, VRAM_IMAGE_X, SpyroVRAMImage } from "./bin_texture";
 
 const enum Corner {
     TOP_LEFT,
@@ -18,17 +8,17 @@ const enum Corner {
     BOTTOM_RIGHT,
 }
 
-const CORNER_POSITIONS: [number, number][] = [[0, 0], [1, 0], [0, 1], [1, 1]];
-const TURNED_PARTS: Corner[][] = [
-    [Corner.TOP_LEFT, Corner.TOP_RIGHT, Corner.BOTTOM_LEFT, Corner.BOTTOM_RIGHT],
-    [Corner.TOP_RIGHT, Corner.BOTTOM_RIGHT, Corner.TOP_LEFT, Corner.BOTTOM_LEFT],
-    [Corner.BOTTOM_RIGHT, Corner.BOTTOM_LEFT, Corner.TOP_RIGHT, Corner.TOP_LEFT],
-    [Corner.BOTTOM_LEFT, Corner.TOP_LEFT, Corner.BOTTOM_RIGHT, Corner.TOP_RIGHT],
-    [Corner.TOP_LEFT, Corner.BOTTOM_LEFT, Corner.TOP_RIGHT, Corner.BOTTOM_RIGHT],
-    [Corner.TOP_RIGHT, Corner.TOP_LEFT, Corner.BOTTOM_RIGHT, Corner.BOTTOM_LEFT],
-    [Corner.BOTTOM_RIGHT, Corner.TOP_RIGHT, Corner.BOTTOM_LEFT, Corner.TOP_LEFT],
-    [Corner.BOTTOM_LEFT, Corner.BOTTOM_RIGHT, Corner.TOP_LEFT, Corner.TOP_RIGHT]
-];
+const enum TexelAlpha {
+    TRANSPARENT = 0,
+    STP = 128,
+    OPAQUE = 255
+}
+
+export enum SpyroTexelClass {
+    TRANSPARENT = 1 << 0,
+    STP = 1 << 1,
+    OPAQUE = 1 << 2,
+}
 
 export interface SpyroTextureData {
     width: number;
@@ -48,56 +38,23 @@ export interface SpyroTextureAtlasRegion {
     atlasY: number;
 }
 
-export class SpyroVRAM {
-    private data: Uint16Array;
-    private height: number;
-
-    constructor(data: ArrayBufferSlice) {
-        this.data = new Uint16Array(data.copyToBuffer(0, data.byteLength & ~1));
-        this.height = Math.floor(this.data.length / VRAM_IMAGE_WIDTH);
-    }
-
-    public getWord(x: number, y: number): number {
-        const imageX = x - VRAM_IMAGE_X;
-        if (imageX < 0 || imageX >= VRAM_IMAGE_WIDTH || y < 0 || y >= this.height) {
-            return 0;
-        }
-        return this.data[y * VRAM_IMAGE_WIDTH + imageX];
-    }
-
-    public applyImage(image: SpyroVRAMImage): void {
-        // patches vram with new texture data that wasn't there initially (usually for a sublevel in s3, can happen for mobys too?)
-        for (let row = 0; row < image.height; row++) {
-            const y = image.y + row;
-            for (let col = 0; col < image.width; col++) {
-                const imageX = image.x + col - VRAM_IMAGE_X;
-                if (imageX >= 0 && imageX < VRAM_IMAGE_WIDTH && y >= 0 && y < this.height) {
-                    this.data[y * VRAM_IMAGE_WIDTH + imageX] = image.pixels[row * image.width + col];
-                }
-            }
-        }
-    }
-
-    public applyFontStripFix() {
-        for (let x = 512; x <= 575; x++) {
-            this.data[130560 + x] = this.data[130048 + x - 512];
-        }
-    }
-}
-
-export function buildVRAM(base: ArrayBufferSlice, images: SpyroVRAMImage[]): SpyroVRAM {
-    const vram = new SpyroVRAM(base);
-    for (const image of images) {
-        vram.applyImage(image);
-    }
-    return vram;
-}
+const CORNER_POSITIONS: [number, number][] = [[0, 0], [1, 0], [0, 1], [1, 1]];
+const TURNED_PARTS: Corner[][] = [
+    [Corner.TOP_LEFT, Corner.TOP_RIGHT, Corner.BOTTOM_LEFT, Corner.BOTTOM_RIGHT],
+    [Corner.TOP_RIGHT, Corner.BOTTOM_RIGHT, Corner.TOP_LEFT, Corner.BOTTOM_LEFT],
+    [Corner.BOTTOM_RIGHT, Corner.BOTTOM_LEFT, Corner.TOP_RIGHT, Corner.TOP_LEFT],
+    [Corner.BOTTOM_LEFT, Corner.TOP_LEFT, Corner.BOTTOM_RIGHT, Corner.TOP_RIGHT],
+    [Corner.TOP_LEFT, Corner.BOTTOM_LEFT, Corner.TOP_RIGHT, Corner.BOTTOM_RIGHT],
+    [Corner.TOP_RIGHT, Corner.TOP_LEFT, Corner.BOTTOM_RIGHT, Corner.BOTTOM_LEFT],
+    [Corner.BOTTOM_RIGHT, Corner.TOP_RIGHT, Corner.BOTTOM_LEFT, Corner.TOP_LEFT],
+    [Corner.BOTTOM_LEFT, Corner.BOTTOM_RIGHT, Corner.TOP_LEFT, Corner.TOP_RIGHT]
+];
 
 function colorToRGBA(word: number): number {
     const r = ((word & 31) * 255 / 31) | 0;
     const g = (((word >> 5) & 31) * 255 / 31) | 0;
     const b = (((word >> 10) & 31) * 255 / 31) | 0;
-    const a = word === 0x0000 ? TEXEL_ALPHA_TRANSPARENT : ((word >> 15) & 1) ? TEXEL_ALPHA_STP : TEXEL_ALPHA_OPAQUE;
+    const a = word === 0x0000 ? TexelAlpha.TRANSPARENT : ((word >> 15) & 1) ? TexelAlpha.STP : TexelAlpha.OPAQUE;
     return (r | (g << 8) | (b << 16) | (a << 24)) >>> 0;
 }
 
@@ -170,10 +127,18 @@ function getTexelClass(levels: Uint32Array[]): SpyroTexelClass {
     for (const level of levels) {
         for (let i = 0; i < level.length; i++) {
             const alpha = level[i] >>> 24;
-            texelClass |= alpha === TEXEL_ALPHA_TRANSPARENT ? SpyroTexelClass.TRANSPARENT : alpha === TEXEL_ALPHA_STP ? SpyroTexelClass.STP : SpyroTexelClass.OPAQUE;
+            texelClass |= alpha === TexelAlpha.TRANSPARENT ? SpyroTexelClass.TRANSPARENT : alpha === TexelAlpha.STP ? SpyroTexelClass.STP : SpyroTexelClass.OPAQUE;
         }
     }
     return texelClass;
+}
+
+export function buildVRAM(base: ArrayBufferSlice, images: SpyroVRAMImage[]): SpyroVRAM {
+    const vram = new SpyroVRAM(base);
+    for (const image of images) {
+        vram.applyImage(image);
+    }
+    return vram;
 }
 
 export function decodeTextures(vram: SpyroVRAM, records: SpyroTextureRecord[]): SpyroTextureData[] {
@@ -207,4 +172,41 @@ export function decodeAtlas(vram: SpyroVRAM, width: number, height: number, regi
         regionTexels.push(decoded);
     }
     return { width, height, mips: [new Uint8Array(texels.buffer)], texelClass: getTexelClass(regionTexels) };
+}
+
+export class SpyroVRAM {
+    private data: Uint16Array;
+    private height: number;
+
+    constructor(data: ArrayBufferSlice) {
+        this.data = new Uint16Array(data.copyToBuffer(0, data.byteLength & ~1));
+        this.height = Math.floor(this.data.length / VRAM_IMAGE_WIDTH);
+    }
+
+    public getWord(x: number, y: number): number {
+        const imageX = x - VRAM_IMAGE_X;
+        if (imageX < 0 || imageX >= VRAM_IMAGE_WIDTH || y < 0 || y >= this.height) {
+            return 0;
+        }
+        return this.data[y * VRAM_IMAGE_WIDTH + imageX];
+    }
+
+    public applyImage(image: SpyroVRAMImage): void {
+        // patches vram with new texture data that wasn't there initially (usually for a sublevel in s3, can happen for mobys too?)
+        for (let row = 0; row < image.height; row++) {
+            const y = image.y + row;
+            for (let col = 0; col < image.width; col++) {
+                const imageX = image.x + col - VRAM_IMAGE_X;
+                if (imageX >= 0 && imageX < VRAM_IMAGE_WIDTH && y >= 0 && y < this.height) {
+                    this.data[y * VRAM_IMAGE_WIDTH + imageX] = image.pixels[row * image.width + col];
+                }
+            }
+        }
+    }
+
+    public applyFontStripFix() {
+        for (let x = 512; x <= 575; x++) {
+            this.data[130560 + x] = this.data[130048 + x - 512];
+        }
+    }
 }

@@ -1,6 +1,6 @@
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary";
 import { DeviceProgram } from "../Program";
-import { SpyroBlendMode } from "./bin/texture";
+import { SpyroBlendMode } from "./bin_texture";
 import type { SpyroTexture } from "./render";
 
 export const enum SpyroShaderFlags {
@@ -61,6 +61,37 @@ const METAL_ASIN = [
     99, 99, 100, 100, 101, 101, 102, 102, 103, 103, 104, 105, 105, 106, 106, 107, 108, 108, 109, 110, 111, 111, 112, 113, 114, 115,
     116, 117, 118, 120, 122, 124
 ];
+
+export function getShaderFlags(texture: SpyroTexture, blendMode: SpyroBlendMode, blended: boolean, isWater: boolean): SpyroShaderFlags {
+    let flags = SpyroShaderFlags.TEXTURED;
+    if (isWater) {
+        flags |= SpyroShaderFlags.WATER;
+    }
+    if (texture.isScrolling) {
+        flags |= SpyroShaderFlags.SCROLL;
+    }
+
+    if (blendMode === SpyroBlendMode.OPAQUE) {
+        if (texture.hasTransparentTexels) {
+            flags |= SpyroShaderFlags.ALPHA_TEST;
+        }
+    } else if (!blended) {
+        // opaque texels of a semi-transparent texture
+        if (texture.hasTransparentTexels || texture.hasStpTexels) {
+            flags |= SpyroShaderFlags.ALPHA_TEST;
+        }
+        if (texture.hasStpTexels) {
+            flags |= SpyroShaderFlags.DISCARD_STP;
+        }
+    } else {
+        // blended texels of a semi-transparent texture
+        flags |= SpyroShaderFlags.BLENDED;
+        if (texture.hasTransparentTexels || texture.hasOpaqueTexels) {
+            flags |= SpyroShaderFlags.ALPHA_TEST | SpyroShaderFlags.DISCARD_NON_STP;
+        }
+    }
+    return flags;
+}
 
 export class SpyroShader extends DeviceProgram {
     public static ub_SceneParams = 0;
@@ -266,35 +297,4 @@ void main() {
 }
 #endif
     `;
-}
-
-export function getShaderFlags(texture: SpyroTexture, blendMode: SpyroBlendMode, blended: boolean, isWater: boolean): SpyroShaderFlags {
-    let flags = SpyroShaderFlags.TEXTURED;
-    if (isWater) {
-        flags |= SpyroShaderFlags.WATER;
-    }
-    if (texture.isScrolling) {
-        flags |= SpyroShaderFlags.SCROLL;
-    }
-
-    if (blendMode === SpyroBlendMode.OPAQUE) {
-        if (texture.hasTransparentTexels) {
-            flags |= SpyroShaderFlags.ALPHA_TEST;
-        }
-    } else if (!blended) {
-        // opaque texels of a semi-transparent texture
-        if (texture.hasTransparentTexels || texture.hasStpTexels) {
-            flags |= SpyroShaderFlags.ALPHA_TEST;
-        }
-        if (texture.hasStpTexels) {
-            flags |= SpyroShaderFlags.DISCARD_STP;
-        }
-    } else {
-        // blended texels of a semi-transparent texture
-        flags |= SpyroShaderFlags.BLENDED;
-        if (texture.hasTransparentTexels || texture.hasOpaqueTexels) {
-            flags |= SpyroShaderFlags.ALPHA_TEST | SpyroShaderFlags.DISCARD_NON_STP;
-        }
-    }
-    return flags;
 }

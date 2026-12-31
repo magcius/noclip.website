@@ -2,11 +2,8 @@ import { Destroyable, SceneContext, SceneDesc, SceneGroup } from "../SceneBase";
 import { SceneGfx, ViewerRenderInput } from "../viewer";
 import { GfxDevice, GfxFormat } from "../gfx/platform/GfxPlatform";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
-import { parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
-import { parseGround } from "./bin/ground";
-import { parseSky } from "./bin/sky";
-import { parsePortals } from "./bin/portal";
-import { decodeReflection, parseMobyInstances, parseMobyModels, parseSharedMobyModels, SpyroMobyModel } from "./bin/moby";
+import { parseGround, parsePortals, parseSky, parseSubfile, parseSubfile2, SpyroLevelRawData } from "./bin";
+import { decodeReflection, parseMobyInstances, parseMobyModels, parseSharedMobyModels, SpyroMobyModel } from "./bin_moby";
 import ArrayBufferSlice from "../ArrayBufferSlice";
 import { SpyroLevelData, SpyroLevelRenderer } from "./render";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
@@ -16,23 +13,23 @@ import { Checkbox, COOL_BLUE_COLOR, Panel, RadioButtons, RENDER_HACKS_ICON } fro
 import { FakeTextureHolder, TextureHolder } from "../TextureHolder";
 import { CameraController } from "../Camera";
 import { Color, colorNewFromRGBA } from "../Color";
-import { parseTextureRecords } from "./bin/texture";
+import { parseTextureRecords } from "./bin_texture";
 import { buildVRAM, decodeTextures, SpyroTextureData } from "./texture";
 
 // Credit to https://github.com/TheMobyCollective/spyro-1 for some of the moby parsing, shader values and advanced rendering logic
 // Credit to "Spyro World Viewer" by Kly_Men_COmpany for the initial level ground parsing and reverse-engineering work
 
 /*
-Known issues
+Known issues (expected to happen)
 
-A few textures in sublevels in S3 have incomplete high-res versions. This is a problem in the game too
+A few textures in sublevels in S3 have incomplete high-res versions
     I might put in a toggleable fix later on that just re-implements the previous fix of restricting these to low-res only
 Some mobys are static when others of the same type are animated
-    Right now they use the animation at a data-derived index and frame. The game specifies some instances as appearing to be static, this is expected
-    This also has the positive side effect of the same enemy type having different animations throughout a level, such as sleeping, idle, etc.
-Portals look weird up close in S2/S3 but this is expected (looks really bad imo but that's how it is...)
-    They are pre-projected meshes, presumably to save space in the larger level files
+    Right now they use the animation at a data-derived index and frame
+Portals look weird up close in S2/S3 (looks really bad imo but that's how it is...)
+    They are pre-projected meshes, presumably to save space in the larger level files (imagine that, optimizing game size? wow!)
     This is effectively hidden in the game due to the aspect ratio, low resolution and LOD system
+Random polygons with the wrong texture (such as grass in trees or the wrong dirt texture)
 
 TODO
 
@@ -54,6 +51,11 @@ Figure out gem animation
     These aren't regular moby animations, I think? Need to look at more
 Remove hardcoded tile scrolling and read from scene data
 Fix some parsing warnings in cutscene/flyover levels
+The big yellow gnorcs in dry canyon have a missing polygon on their shoulder?
+Super bonus round portal straddlers are wrong?
+Check rotation/depth of most minigame entrance/exit mobys in S2/S3, they seem wrong
+Some moby eye textures clip through their face, is that expected or not?
+Back-face culling for ground, should be possible with some rework of winding order
 
 Nice to have
 
@@ -67,6 +69,9 @@ Have an option to simulate the game's LOD system
     It's deceptively complicated and may not be worth the effort and performance cost (ironically) with modern rendering techniques
 Level names show up near homeworld portals
     These are the font mobys, might need to hardcode positions and animation
+Come up with a way to handle ground animations, like doors open/closed or bridges expanded/contracted
+    These can already be parsed and rendered (not here currently but format is known), but the trick is how to present these without
+    hardcoding a bunch of different states, i.e. what would be expected vs how configurable to make it w/out being tedious
 */
 
 class SharedMobyModels implements Destroyable {
@@ -79,7 +84,7 @@ class SharedMobyModels implements Destroyable {
     }
 }
 
-class Renderer implements SceneGfx {
+class Renderer implements SceneGfx, Destroyable {
     public textureHolder: TextureHolder;
     private renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();

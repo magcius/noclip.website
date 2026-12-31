@@ -1,6 +1,3 @@
-export const VRAM_IMAGE_X = 512;
-export const VRAM_IMAGE_WIDTH = 512;
-
 export enum SpyroBlendMode {
     OPAQUE = -1,
     AVERAGE = 0, // B/2 + F/2
@@ -52,6 +49,9 @@ export interface SpyroVRAMImage {
     pixels: Uint16Array;
 }
 
+export const VRAM_IMAGE_X = 512;
+export const VRAM_IMAGE_WIDTH = 512;
+
 function parseHeaders(data: DataView, offset: number, count: number): SpyroTextureHeader[] {
     const headers: SpyroTextureHeader[] = [];
     for (let i = 0; i < count; i++) {
@@ -75,25 +75,6 @@ function parseHeaders(data: DataView, offset: number, count: number): SpyroTextu
 
 function buildRecord(lod: SpyroTextureHeader[], mdl: SpyroTextureHeader, cor: SpyroTextureHeader[], tny: SpyroTextureHeader[], gameNumber: number): SpyroTextureRecord {
     return { lod, mdl, cor, tny, blendMode: mdl.page.blendMode, translucent: gameNumber > 1 && mdl.bit15 };
-}
-
-function checkRecords(textures: SpyroTextureRecord[], gameNumber: number): void {
-    let invalid = 0;
-    for (const texture of textures) {
-        const all = [...texture.lod, texture.mdl, ...texture.cor, ...texture.tny];
-        for (const ref of all) {
-            const corner = gameNumber === 1 ? ref.v1 === ref.v0 : ref.v1 === ref.v0 + ref.size - 1;
-            if ((ref.size !== 16 && ref.size !== 32) || !corner || ref.page.bitDepth > SpyroBitDepth.BITS_16) {
-                invalid++;
-            }
-        }
-        if (gameNumber > 1 && all.some((ref) => ref.bit15 !== texture.mdl.bit15)) {
-            invalid++;
-        }
-    }
-    if (invalid > 0) {
-        console.warn(`${invalid} texture headers do not match the expected form`);
-    }
 }
 
 export function unpackPage(page: number): SpyroTexturePage {
@@ -125,7 +106,6 @@ export function parseTextureRecords(data: DataView, gameNumber: number): SpyroTe
             textures.push(buildRecord([headers[0]], headers[1], headers.slice(2), [], gameNumber));
         }
     }
-    checkRecords(textures, gameNumber);
     return textures;
 }
 

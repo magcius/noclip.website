@@ -1,20 +1,18 @@
 import { mat4, vec3, vec4 } from "gl-matrix";
-import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../../Camera";
-import { AABB } from "../../Geometry";
-import { setAttachmentStateSimple } from "../../gfx/helpers/GfxMegaStateDescriptorHelpers";
-import { GfxChannelWriteMask, GfxCompareMode, GfxDevice, GfxMegaStateDescriptor, GfxSamplerDescriptor, GfxStencilOp } from "../../gfx/platform/GfxPlatform";
-import { GfxProgram } from "../../gfx/platform/GfxPlatformImpl";
-import { GfxRenderCache } from "../../gfx/render/GfxRenderCache";
-import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } from "../../gfx/render/GfxRenderInstManager";
-import { clamp, getMatrixTranslation } from "../../MathHelpers";
-import { Destroyable } from "../../SceneBase";
-import { ViewerRenderInput } from "../../viewer";
-import { SpyroPortal, SpyroPortalMode } from "../bin/portal";
-import { SpyroGround, SpyroGroundTriangle } from "../bin/ground";
-import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroTexture } from "../render";
-import { SpyroSkyBuffers } from "./sky";
-import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "../shader";
-import { SpyroBlendMode } from "../bin/texture";
+import { computeViewMatrixSkybox, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera";
+import { AABB } from "../Geometry";
+import { setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
+import { GfxChannelWriteMask, GfxCompareMode, GfxDevice, GfxMegaStateDescriptor, GfxSamplerDescriptor, GfxStencilOp } from "../gfx/platform/GfxPlatform";
+import { GfxProgram } from "../gfx/platform/GfxPlatformImpl";
+import { GfxRenderCache } from "../gfx/render/GfxRenderCache";
+import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey } from "../gfx/render/GfxRenderInstManager";
+import { clamp, getMatrixTranslation } from "../MathHelpers";
+import { Destroyable } from "../SceneBase";
+import { ViewerRenderInput } from "../viewer";
+import { SpyroGround, SpyroGroundTriangle, SpyroPortal, SpyroPortalMode } from "./bin";
+import { fillSceneParams, makeDrawPass, translatePositionToNoclip, SpyroBuffers, SpyroDrawPass, SpyroMesh, SpyroSkyBuffers, SpyroTexture } from "./render";
+import { getShaderFlags, SpyroShader, SpyroShaderFlags } from "./shader";
+import { SpyroBlendMode } from "./bin_texture";
 
 const enum Step {
     STENCIL,
